@@ -5,6 +5,16 @@
 Needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```bash
+./scripts/dev.sh
+```
+
+That quits any running Glint, generates the Xcode project, builds Debug into `build/dev`, and opens `build/dev/Build/Products/Debug/Glint.app`. Pass `--no-open` to skip launching. The script picks the first non-revoked `Apple Development:` certificate in the keychain, then `Developer ID Application:`, then ad hoc `-`. Set `GLINT_SIGN_ID` to a certificate SHA-1 (or name) to override that choice.
+
+A stable signing identity keeps macOS TCC from treating each rebuild as a new app, so Screen Recording and Accessibility grants survive. Ad hoc signatures change every rebuild, and macOS then asks for those permissions again.
+
+You can still generate and build by hand:
+
+```bash
 xcodegen && xcodebuild -project Glint.xcodeproj -scheme Glint -derivedDataPath build build
 ```
 
