@@ -722,18 +722,20 @@ enum GrokBotButton {
         if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
         (p.contentView as? GrokBotButtonView)?.refreshTip()
         p.orderFrontRegardless()
+        machine.enable()
         if fade {
             p.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.16
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 p.animator().alphaValue = 1
-            }
+            }, completionHandler: {
+                MainActor.assumeIsolated { scheduleBlink() }
+            })
         } else {
             p.alphaValue = 1
+            scheduleBlink()
         }
-        machine.enable()
-        scheduleBlink()
     }
 
     /// After a pause, glide from the current frame to the new target beside the cursor.
