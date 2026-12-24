@@ -292,8 +292,10 @@ struct SettingsView: View {
     @State private var grokOn = GrokBotSettings.enabled
     @State private var grokDelay = GrokBotSettings.delay
     @State private var grokShortcut = GrokBotSettings.shortcut
+    @State private var grokSource = GrokBotSettings.resolvedShortcut().source
+    @State private var grokManual = GrokBotSettings.hasManualShortcut
     @State private var recordingGrok = false
-    @State private var grokMessage = "Click the shortcut, then press the keys Grok Bot uses for Point and Chat."
+    @State private var grokMessage = "Glint reads Grok Bot's Point and Chat shortcut automatically. Record a different one only if you need an override."
     @State private var open = Set(UserDefaults.standard.stringArray(forKey: "settings.openSections") ?? [])
 
     var body: some View {
@@ -355,13 +357,16 @@ struct SettingsView: View {
                             .tint(recordingGrok ? .accentColor : nil)
                         }
                     }
+                    Text(grokSourceLabel).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text(grokMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button("Restore ⌥Space") {
-                            stopRecording()
-                            GrokBotSettings.shortcut = GrokBotSettings.defaultShortcut
-                            grokShortcut = GrokBotSettings.shortcut
-                            grokMessage = "Shortcut restored to ⌥Space."
+                        if grokManual {
+                            Button("Use Grok Bot Shortcut") {
+                                stopRecording()
+                                GrokBotSettings.clearManualShortcut()
+                                refreshGrokShortcut()
+                                grokMessage = "Using Grok Bot's current Point and Chat shortcut."
+                            }
                         }
                         Spacer()
                     }
@@ -516,7 +521,7 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
-        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokShortcut = GrokBotSettings.shortcut }
+        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; refreshGrokShortcut() }
     }
 
     private var trackpadSummary: String {
@@ -535,6 +540,21 @@ struct SettingsView: View {
 
     private var grokSummary: String {
         grokOn ? "\(GrokBotSettings.delayChoices.first { $0.0 == grokDelay }?.1 ?? "0.5 s") · \(grokShortcut.display)" : "Off"
+    }
+
+    private var grokSourceLabel: String {
+        switch grokSource {
+        case .grokBotConfig: return "Synced from Grok Bot"
+        case .custom: return "Custom override"
+        case .fallback: return "Grok Bot shortcut not found, using ⌥Space"
+        }
+    }
+
+    private func refreshGrokShortcut() {
+        let resolved = GrokBotSettings.resolvedShortcut()
+        grokShortcut = resolved.shortcut
+        grokSource = resolved.source
+        grokManual = GrokBotSettings.hasManualShortcut
     }
 
     /// A card with a clickable header (icon, title, current state, chevron) that opens to its settings.
@@ -604,8 +624,8 @@ struct SettingsView: View {
                 return nil
             }
             GrokBotSettings.shortcut = s
-            grokShortcut = s
-            grokMessage = "Point and Chat is now \(s.display)."
+            refreshGrokShortcut()
+            grokMessage = "Point and Chat override is now \(s.display)."
             stopRecording()
             return nil
         }

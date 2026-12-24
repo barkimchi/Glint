@@ -30,15 +30,100 @@ enum GrokBotSettings {
 
     static let defaultShortcut = Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), key: "Space")
 
+    enum ShortcutSource: String {
+        case grokBotConfig = "grok-bot-config"
+        case custom
+        case fallback = "default"
+    }
+
+    static var hasManualShortcut: Bool { d.data(forKey: "grok.shortcut") != nil }
+
     static var shortcut: Shortcut {
-        get {
-            if let data = d.data(forKey: "grok.shortcut"),
-               let s = try? JSONDecoder().decode(Shortcut.self, from: data) { return s }
-            return defaultShortcut
-        }
+        get { resolvedShortcut().shortcut }
         set {
             if let data = try? JSONEncoder().encode(newValue) { d.set(data, forKey: "grok.shortcut") }
         }
+    }
+
+    static func clearManualShortcut() {
+        d.removeObject(forKey: "grok.shortcut")
+    }
+
+    /// Manual override if stored; otherwise Grok Bot's live Point and Chat shortcut; otherwise ⌥Space.
+    static func resolvedShortcut() -> (shortcut: Shortcut, source: ShortcutSource) {
+        if let data = d.data(forKey: "grok.shortcut"),
+           let s = try? JSONDecoder().decode(Shortcut.self, from: data) {
+            return (s, .custom)
+        }
+        if let live = shortcutFromGrokBotConfig() { return (live, .grokBotConfig) }
+        return (defaultShortcut, .fallback)
+    }
+
+    static var spotlightSettingsURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/Grok Bot/spotlight-settings.json")
+    }
+
+    static func shortcutFromGrokBotConfig(at url: URL? = nil) -> Shortcut? {
+        let url = url ?? spotlightSettingsURL
+        guard let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = obj["shortcut"] as? String else { return nil }
+        return parseAccelerator(raw)
+    }
+
+    /// Parses an Electron accelerator such as `Alt+Shift+Space` into a Glint shortcut.
+    static func parseAccelerator(_ raw: String) -> Shortcut? {
+        let parts = raw.split(separator: "+", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        var modifiers: UInt32 = 0
+        var keyToken: String?
+        for part in parts {
+            switch part.lowercased() {
+            case "alt", "option": modifiers |= UInt32(optionKey)
+            case "shift": modifiers |= UInt32(shiftKey)
+            case "command", "cmd", "commandorcontrol", "cmdorctrl", "super", "meta":
+                modifiers |= UInt32(cmdKey)
+            case "control", "ctrl": modifiers |= UInt32(controlKey)
+            default:
+                if keyToken != nil { return nil }
+                keyToken = part
+            }
+        }
+        guard let keyToken, let mapped = keyCode(for: keyToken) else { return nil }
+        return Shortcut(keyCode: mapped.code, modifiers: modifiers, key: mapped.label)
+    }
+
+    private static func keyCode(for token: String) -> (code: UInt32, label: String)? {
+        switch token.lowercased() {
+        case "space": return (UInt32(kVK_Space), "Space")
+        case "return", "enter": return (UInt32(kVK_Return), "Return")
+        case "tab": return (UInt32(kVK_Tab), "Tab")
+        case "escape", "esc": return (UInt32(kVK_Escape), "Esc")
+        default: break
+        }
+        let ansi: [String: (Int, String)] = [
+            "a": (kVK_ANSI_A, "A"), "b": (kVK_ANSI_B, "B"), "c": (kVK_ANSI_C, "C"), "d": (kVK_ANSI_D, "D"),
+            "e": (kVK_ANSI_E, "E"), "f": (kVK_ANSI_F, "F"), "g": (kVK_ANSI_G, "G"), "h": (kVK_ANSI_H, "H"),
+            "i": (kVK_ANSI_I, "I"), "j": (kVK_ANSI_J, "J"), "k": (kVK_ANSI_K, "K"), "l": (kVK_ANSI_L, "L"),
+            "m": (kVK_ANSI_M, "M"), "n": (kVK_ANSI_N, "N"), "o": (kVK_ANSI_O, "O"), "p": (kVK_ANSI_P, "P"),
+            "q": (kVK_ANSI_Q, "Q"), "r": (kVK_ANSI_R, "R"), "s": (kVK_ANSI_S, "S"), "t": (kVK_ANSI_T, "T"),
+            "u": (kVK_ANSI_U, "U"), "v": (kVK_ANSI_V, "V"), "w": (kVK_ANSI_W, "W"), "x": (kVK_ANSI_X, "X"),
+            "y": (kVK_ANSI_Y, "Y"), "z": (kVK_ANSI_Z, "Z"),
+            "0": (kVK_ANSI_0, "0"), "1": (kVK_ANSI_1, "1"), "2": (kVK_ANSI_2, "2"), "3": (kVK_ANSI_3, "3"),
+            "4": (kVK_ANSI_4, "4"), "5": (kVK_ANSI_5, "5"), "6": (kVK_ANSI_6, "6"), "7": (kVK_ANSI_7, "7"),
+            "8": (kVK_ANSI_8, "8"), "9": (kVK_ANSI_9, "9"),
+            "-": (kVK_ANSI_Minus, "-"), "=": (kVK_ANSI_Equal, "="),
+            "[": (kVK_ANSI_LeftBracket, "["), "]": (kVK_ANSI_RightBracket, "]"),
+            "\\": (kVK_ANSI_Backslash, "\\"), ";": (kVK_ANSI_Semicolon, ";"),
+            "'": (kVK_ANSI_Quote, "'"), ",": (kVK_ANSI_Comma, ","),
+            ".": (kVK_ANSI_Period, "."), "/": (kVK_ANSI_Slash, "/"),
+            "`": (kVK_ANSI_Grave, "`"),
+        ]
+        guard let hit = ansi[token.lowercased()] else { return nil }
+        return (UInt32(hit.0), hit.1)
     }
 
     /// Space has no printable label in `Shortcut(event:)`, so the recorder maps it here.
@@ -293,7 +378,8 @@ enum GrokBotButton {
     }
 
     static func trigger() {
-        Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(GrokBotSettings.shortcut.display)")
+        let resolved = GrokBotSettings.resolvedShortcut()
+        Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(resolved.shortcut.display) source=\(resolved.source.rawValue)")
         machine.click()
         hide(animated: true)
         idleWork?.cancel(); idleWork = nil
@@ -307,7 +393,8 @@ enum GrokBotButton {
     /// `--grok-button-trigger-test`: post the configured shortcut once and log every event.
     static func runTriggerTest() {
         UserDefaults.standard.set(true, forKey: "debug.log")
-        Diag.log("grok: trigger-test start trusted=\(Access.trusted) shortcut=\(GrokBotSettings.shortcut.display)")
+        let resolved = GrokBotSettings.resolvedShortcut()
+        Diag.log("grok: trigger-test start trusted=\(Access.trusted) shortcut=\(resolved.shortcut.display) source=\(resolved.source.rawValue)")
         postShortcut {
             Diag.log("grok: trigger-test done")
             NSApp.terminate(nil)
@@ -321,9 +408,10 @@ enum GrokBotButton {
             done?()
             return
         }
-        let shortcut = GrokBotSettings.shortcut
+        let resolved = GrokBotSettings.resolvedShortcut()
+        let shortcut = resolved.shortcut
         let sequence = events(for: shortcut)
-        Diag.log("grok: posting \(shortcut.display) events=\(sequence.count) tap=cgSessionEventTap")
+        Diag.log("grok: posting \(shortcut.display) source=\(resolved.source.rawValue) events=\(sequence.count) tap=cgSessionEventTap")
         post(sequence, index: 0, then: done)
     }
 
@@ -666,6 +754,40 @@ enum GrokBotSelfTest {
         let log = { (s: String) in ScrollTest.log("grok-button-selftest " + s) }
         let s = GrokBotSettings.defaultShortcut
         log("default shortcut=\(s.display) keyCode=\(s.keyCode) option=\(s.modifiers & UInt32(optionKey) != 0) shift=\(s.modifiers & UInt32(shiftKey) != 0) cmd=\(s.modifiers & UInt32(cmdKey) != 0) ctrl=\(s.modifiers & UInt32(controlKey) != 0)")
+        func parseOK(_ raw: String, key: Int, mods: UInt32, label: String) -> Bool {
+            guard let p = GrokBotSettings.parseAccelerator(raw) else { return false }
+            return Int(p.keyCode) == key && p.modifiers == mods && p.key == label
+        }
+        let alt = UInt32(optionKey), shift = UInt32(shiftKey), cmd = UInt32(cmdKey), ctrl = UInt32(controlKey)
+        log("parse Alt+Space ok=\(parseOK("Alt+Space", key: kVK_Space, mods: alt, label: "Space"))")
+        log("parse Alt+Shift+Space ok=\(parseOK("Alt+Shift+Space", key: kVK_Space, mods: alt | shift, label: "Space"))")
+        log("parse Command+Shift+Space ok=\(parseOK("Command+Shift+Space", key: kVK_Space, mods: cmd | shift, label: "Space"))")
+        log("parse CommandOrControl+Shift+Space ok=\(parseOK("CommandOrControl+Shift+Space", key: kVK_Space, mods: cmd | shift, label: "Space"))")
+        log("parse Control+Shift+Space ok=\(parseOK("Control+Shift+Space", key: kVK_Space, mods: ctrl | shift, label: "Space"))")
+        log("parse Command+Shift+G ok=\(parseOK("Command+Shift+G", key: kVK_ANSI_G, mods: cmd | shift, label: "G"))")
+        log("parse invalid nil=\(GrokBotSettings.parseAccelerator("Alt+Shift") == nil && GrokBotSettings.parseAccelerator("") == nil && GrokBotSettings.parseAccelerator("NotAKey") == nil)")
+        if let altShift = GrokBotSettings.parseAccelerator("Alt+Shift+Space") {
+            let chord = GrokBotButton.events(for: altShift)
+            let bits = GrokBotSettings.deviceOption | GrokBotSettings.deviceShift
+            let chordOK = chord.count == 6
+                && chord[0].type == .flagsChanged && chord[1].type == .flagsChanged
+                && chord[2].type == .keyDown && chord[3].type == .keyUp
+                && chord[4].type == .flagsChanged && chord[5].type == .flagsChanged
+                && (chord[2].flags.rawValue & bits) == bits
+                && (chord[3].flags.rawValue & bits) == bits
+                && chord[2].flags.contains(.maskAlternate) && chord[2].flags.contains(.maskShift)
+                && chord.last?.flags.rawValue == 0
+            log("parse Alt+Shift+Space chord flagsChanged+deviceBits ok=\(chordOK) events=\(chord.count)")
+        } else {
+            log("parse Alt+Shift+Space chord flagsChanged+deviceBits ok=false events=0")
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("glint-grok-spotlight-settings.json")
+        try? #"{"version":1,"isEnabled":true,"shortcut":"Alt+Shift+Space","startsVoiceCall":false,"showsMenuBarItem":true}"#
+            .write(to: tmp, atomically: true, encoding: .utf8)
+        let fromFile = GrokBotSettings.shortcutFromGrokBotConfig(at: tmp)
+        log("config Alt+Shift+Space ok=\(fromFile?.display == "⌥⇧Space" && fromFile?.keyCode == UInt32(kVK_Space))")
+        try? FileManager.default.removeItem(at: tmp)
+        log("missing config nil=\(GrokBotSettings.shortcutFromGrokBotConfig(at: tmp) == nil)")
         log("defaults enabled=\(GrokBotSettings.defaultEnabled) delay=\(GrokBotSettings.defaultDelay) size=\(Int(GrokBotButton.size)) panel=\(Int(GrokBotButton.panelSize)) choices=\(GrokBotSettings.delayChoices.map { $0.1 }.joined(separator: ","))")
         let savedEnabled = UserDefaults.standard.object(forKey: "grok.enabled")
         let savedDelay = UserDefaults.standard.object(forKey: "grok.delay")
