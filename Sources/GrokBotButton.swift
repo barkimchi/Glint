@@ -295,6 +295,15 @@ enum GrokBotFollow {
         hypot(end.x - start.x, end.y - start.y) > threshold
     }
 
+    /// Eye offset toward the pointer, proportional nearby and capped so the pills stay inside the globe.
+    static func eyeOffset(from center: NSPoint, to pointer: NSPoint, maxRadius: CGFloat = 5) -> NSPoint {
+        let dx = pointer.x - center.x, dy = pointer.y - center.y
+        let dist = hypot(dx, dy)
+        guard dist > 0.001 else { return .zero }
+        let mag = min(maxRadius, dist)
+        return NSPoint(x: dx / dist * mag, y: dy / dist * mag)
+    }
+
     /// Keeps a pinned circle origin on a visible screen. Off-screen points snap onto `fallback`.
     static func clampPinned(_ origin: NSPoint, size: CGFloat, screens: [NSRect], fallback: NSRect) -> NSPoint {
         let circle = NSRect(origin: origin, size: NSSize(width: size, height: size))
@@ -460,10 +469,16 @@ enum GrokBotButton {
     static func trigger() {
         let resolved = GrokBotSettings.resolvedShortcut()
         Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(resolved.shortcut.display) source=\(resolved.source.rawValue)")
+        (panel?.contentView as? GrokBotButtonView)?.wink()
         machine.click()
-        hide(animated: true)
         idleWork?.cancel(); idleWork = nil
-        scheduleReappear()
+        // Keep the globe up long enough for the wink to be seen, then hide.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            MainActor.assumeIsolated {
+                hide(animated: true)
+                scheduleReappear()
+            }
+        }
         // Let the mouse click finish before the global shortcut fires.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
             MainActor.assumeIsolated { postShortcut() }
@@ -515,6 +530,9 @@ enum GrokBotButton {
     private static func pulse() {
         guard GrokBotSettings.enabled else { return }
         let mouse = NSEvent.mouseLocation
+        if let circle = circleOnScreen() {
+            (panel?.contentView as? GrokBotButtonView)?.look(at: mouse, center: NSPoint(x: circle.midX, y: circle.midY))
+        }
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
         if moved {
             lastMouse = mouse
@@ -799,6 +817,8 @@ private final class GrokBotButtonView: NSView {
     private var pressed = false
     private var dragged = false
     private var dragStart = NSPoint.zero
+    private var eyeOffset = NSPoint.zero
+    private var winkAmount: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -872,10 +892,37 @@ private final class GrokBotButtonView: NSView {
         NSColor.black.setFill()
         let pillW: CGFloat = 6.6, pillH: CGFloat = 21.75, gap: CGFloat = 6.3
         let total = pillW * 2 + gap
-        let x0 = bounds.midX - total / 2
-        let y0 = bounds.midY - pillH / 2
+        let x0 = bounds.midX - total / 2 + eyeOffset.x
+        let y0 = bounds.midY - pillH / 2 + eyeOffset.y
         NSBezierPath(roundedRect: NSRect(x: x0, y: y0, width: pillW, height: pillH), xRadius: pillW / 2, yRadius: pillW / 2).fill()
-        NSBezierPath(roundedRect: NSRect(x: x0 + pillW + gap, y: y0, width: pillW, height: pillH), xRadius: pillW / 2, yRadius: pillW / 2).fill()
+        // Right eye winks: squash into a short horizontal bar, then pop open again.
+        let rightH = pillH + (3.2 - pillH) * winkAmount
+        let rightW = pillW + (11 - pillW) * winkAmount
+        let rightX = x0 + pillW + gap - (rightW - pillW) / 2
+        let rightY = bounds.midY - rightH / 2 + eyeOffset.y
+        NSBezierPath(roundedRect: NSRect(x: rightX, y: rightY, width: rightW, height: rightH),
+                     xRadius: min(rightW, rightH) / 2, yRadius: min(rightW, rightH) / 2).fill()
+    }
+
+    func look(at pointer: NSPoint, center: NSPoint) {
+        let target = GrokBotFollow.eyeOffset(from: center, to: pointer)
+        let next = NSPoint(x: eyeOffset.x + (target.x - eyeOffset.x) * 0.35,
+                           y: eyeOffset.y + (target.y - eyeOffset.y) * 0.35)
+        guard hypot(next.x - eyeOffset.x, next.y - eyeOffset.y) > 0.05 else { return }
+        eyeOffset = next
+        needsDisplay = true
+    }
+
+    func wink() {
+        let steps = 10
+        for i in 0...steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16 * Double(i) / Double(steps)) { [weak self] in
+                guard let self else { return }
+                let t = CGFloat(i) / CGFloat(steps)
+                self.winkAmount = t < 0.5 ? t * 2 : (1 - t) * 2
+                self.needsDisplay = true
+            }
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -1091,6 +1138,14 @@ enum GrokBotSelfTest {
         let dropAnchor = GrokBotFollow.anchor(cursor: drop, display: "main", visible: visibleFollow)
         let dragNotClick = GrokBotFollow.isDrag(from: NSPoint(x: 200, y: 450), to: drop)
         log("halfway drag reanchor half=\(dropAnchor.half.rawValue) updated=\(dropAnchor.half == .right && dropAnchor != parkedLeft) shortcut=\(!dragNotClick)")
+        let eyeCenter = NSPoint(x: 0, y: 0)
+        let eyeStill = GrokBotFollow.eyeOffset(from: eyeCenter, to: eyeCenter)
+        let eyeRight = GrokBotFollow.eyeOffset(from: eyeCenter, to: NSPoint(x: 400, y: 0))
+        let eyeUpLeft = GrokBotFollow.eyeOffset(from: eyeCenter, to: NSPoint(x: -300, y: 300))
+        let eyesOK = eyeStill == .zero
+            && eyeRight.x > 0 && abs(eyeRight.y) < 0.01 && hypot(eyeRight.x, eyeRight.y) <= 5.5
+            && eyeUpLeft.x < 0 && eyeUpLeft.y > 0 && hypot(eyeUpLeft.x, eyeUpLeft.y) <= 5.5
+        log("eyes center=\(eyeStill == .zero) right=\(eyeRight.x > 0) upLeft=\(eyeUpLeft.x < 0 && eyeUpLeft.y > 0) clamp=\(eyesOK)")
         NSApp.terminate(nil)
     }
 }
