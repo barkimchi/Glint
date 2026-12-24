@@ -61,13 +61,13 @@ if [ -n "${GLINT_SIGN_ID:-}" ]; then
   SIGN_LABEL="$(identity_label "$SIGN_ID")"
   echo "Using signing identity from GLINT_SIGN_ID: $SIGN_LABEL ($SIGN_ID)"
 else
-  SIGN_ID="$(first_hash_for "Apple Development:" || true)"
+  SIGN_ID="$(first_hash_for "Developer ID Application:" || true)"
   if [ -z "$SIGN_ID" ]; then
-    SIGN_ID="$(first_hash_for "Developer ID Application:" || true)"
+    SIGN_ID="$(first_hash_for "Apple Development:" || true)"
   fi
   if [ -z "$SIGN_ID" ]; then
     SIGN_ID="-"
-    echo "No valid Apple Development or Developer ID Application certificate found; signing ad hoc (-)."
+    echo "No valid Developer ID Application or Apple Development certificate found; signing ad hoc (-)."
   else
     SIGN_LABEL="$(identity_label "$SIGN_ID")"
     echo "Using signing identity: $SIGN_LABEL ($SIGN_ID)"
