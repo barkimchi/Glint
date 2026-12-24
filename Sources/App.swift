@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = args.firstIndex(of: "--pile-test"), i + 1 < args.count { PileTest.run(URL(fileURLWithPath: args[i + 1])); return }
         if args.contains("--emoji-selftest") { EmojiSelfTest.run(); return }
         if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
+        if args.contains("--grok-button-trigger-test") { GrokBotButton.runTriggerTest(); return }
         if args.contains("--trackpad-selftest") { TrackpadControls.selfTest(); NSApp.terminate(nil); return }
         if args.contains("--tour-capture-test") { TourCaptureTest.run() }
         if let i = args.firstIndex(of: "--toptest"), i + 1 < args.count { TopPinTest.run(args[i + 1]) }

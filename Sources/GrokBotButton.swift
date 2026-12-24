@@ -56,12 +56,31 @@ enum GrokBotSettings {
         return Shortcut(event: event)
     }
 
+    /// Device-dependent left-modifier bits. Carbon `RegisterEventHotKey` on macOS 15+ ignores
+    /// synthetic chords that only set the standard masks.
+    static let deviceControl: UInt64 = 0x01  // NX_DEVICELCTLKEYMASK
+    static let deviceShift: UInt64 = 0x02    // NX_DEVICELSHIFTKEYMASK
+    static let deviceCommand: UInt64 = 0x08  // NX_DEVICELCMDKEYMASK
+    static let deviceOption: UInt64 = 0x20   // NX_DEVICELALTKEYMASK
+
     static func cgFlags(_ modifiers: UInt32) -> CGEventFlags {
         var f: CGEventFlags = []
-        if modifiers & UInt32(controlKey) != 0 { f.insert(.maskControl) }
-        if modifiers & UInt32(optionKey) != 0 { f.insert(.maskAlternate) }
-        if modifiers & UInt32(shiftKey) != 0 { f.insert(.maskShift) }
-        if modifiers & UInt32(cmdKey) != 0 { f.insert(.maskCommand) }
+        if modifiers & UInt32(controlKey) != 0 {
+            f.insert(.maskControl)
+            f.insert(CGEventFlags(rawValue: deviceControl))
+        }
+        if modifiers & UInt32(optionKey) != 0 {
+            f.insert(.maskAlternate)
+            f.insert(CGEventFlags(rawValue: deviceOption))
+        }
+        if modifiers & UInt32(shiftKey) != 0 {
+            f.insert(.maskShift)
+            f.insert(CGEventFlags(rawValue: deviceShift))
+        }
+        if modifiers & UInt32(cmdKey) != 0 {
+            f.insert(.maskCommand)
+            f.insert(CGEventFlags(rawValue: deviceCommand))
+        }
         return f
     }
 }
@@ -218,18 +237,23 @@ enum GrokBotButton {
         return r
     }
 
-    /// Modifier downs, main key down/up, then modifier ups. Built separately so the test can
-    /// check the sequence without posting it. Electron and other global hotkey listeners often
-    /// miss a bare keyDown/keyUp that only sets `.maskAlternate`.
+    /// Modifier `flagsChanged` events around the main key's down/up. Built separately so the
+    /// test can check the sequence without posting it. Modifier keys must stay `flagsChanged`;
+    /// Carbon hotkeys on macOS 15+ also need the device-dependent left-modifier bits.
     static func events(for shortcut: Shortcut) -> [CGEvent] {
-        let src = CGEventSource(stateID: .hidSystemState)
+        let src = CGEventSource(stateID: .combinedSessionState)
         var held: UInt32 = 0
         var out: [CGEvent] = []
         func flags(_ carbon: UInt32) -> CGEventFlags { GrokBotSettings.cgFlags(carbon) }
-        func append(key: CGKeyCode, down: Bool, modifiers: UInt32) {
+        func appendKey(key: CGKeyCode, down: Bool, modifiers: UInt32) {
             guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down) else { return }
-            // Modifier keys otherwise come out as flagsChanged, which many listeners ignore.
             e.type = down ? .keyDown : .keyUp
+            e.flags = flags(modifiers)
+            out.append(e)
+        }
+        func appendModifier(key: CGKeyCode, modifiers: UInt32) {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true) else { return }
+            e.type = .flagsChanged
             e.flags = flags(modifiers)
             out.append(e)
         }
@@ -241,13 +265,13 @@ enum GrokBotButton {
         ]
         for (bit, code) in mods where shortcut.modifiers & bit != 0 {
             held |= bit
-            append(key: code, down: true, modifiers: held)
+            appendModifier(key: code, modifiers: held)
         }
-        append(key: CGKeyCode(shortcut.keyCode), down: true, modifiers: held)
-        append(key: CGKeyCode(shortcut.keyCode), down: false, modifiers: held)
+        appendKey(key: CGKeyCode(shortcut.keyCode), down: true, modifiers: held)
+        appendKey(key: CGKeyCode(shortcut.keyCode), down: false, modifiers: held)
         for (bit, code) in mods.reversed() where shortcut.modifiers & bit != 0 {
             held &= ~bit
-            append(key: code, down: false, modifiers: held)
+            appendModifier(key: code, modifiers: held)
         }
         return out
     }
@@ -264,29 +288,41 @@ enum GrokBotButton {
         }
     }
 
-    private static func postShortcut() {
+    /// `--grok-button-trigger-test`: post the configured shortcut once and log every event.
+    static func runTriggerTest() {
+        UserDefaults.standard.set(true, forKey: "debug.log")
+        Diag.log("grok: trigger-test start trusted=\(Access.trusted) shortcut=\(GrokBotSettings.shortcut.display)")
+        postShortcut {
+            Diag.log("grok: trigger-test done")
+            NSApp.terminate(nil)
+        }
+    }
+
+    private static func postShortcut(then done: (() -> Void)? = nil) {
         Diag.log("grok: Access.trusted=\(Access.trusted)")
         guard Access.ensure("Grok Bot button") else {
             Diag.log("grok: Accessibility missing, shortcut not posted")
+            done?()
             return
         }
         let shortcut = GrokBotSettings.shortcut
         let sequence = events(for: shortcut)
-        Diag.log("grok: posting \(shortcut.display) events=\(sequence.count)")
-        post(sequence, index: 0)
+        Diag.log("grok: posting \(shortcut.display) events=\(sequence.count) tap=cgSessionEventTap")
+        post(sequence, index: 0, then: done)
     }
 
-    /// Posts one event, then waits ~18 ms before the next so listeners see a real chord.
-    private static func post(_ sequence: [CGEvent], index: Int) {
+    /// Posts one event to the session tap, then waits ~18 ms before the next.
+    private static func post(_ sequence: [CGEvent], index: Int, then done: (() -> Void)? = nil) {
         guard index < sequence.count else {
-            Diag.log("grok: shortcut posted")
+            Diag.log("grok: shortcut posted tap=cgSessionEventTap")
+            done?()
             return
         }
         let e = sequence[index]
-        Diag.log("grok: post key=\(e.getIntegerValueField(.keyboardEventKeycode)) down=\(e.type == .keyDown) flags=\(e.flags.rawValue)")
-        e.post(tap: .cghidEventTap)
+        Diag.log("grok: post type=\(e.type.rawValue) key=\(e.getIntegerValueField(.keyboardEventKeycode)) flags=\(e.flags.rawValue) tap=cgSessionEventTap")
+        e.post(tap: .cgSessionEventTap)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.018) {
-            MainActor.assumeIsolated { post(sequence, index: index + 1) }
+            MainActor.assumeIsolated { post(sequence, index: index + 1, then: done) }
         }
     }
 
@@ -588,18 +624,37 @@ enum GrokBotSelfTest {
         if let savedDelay { UserDefaults.standard.set(savedDelay, forKey: "grok.delay") }
 
         let e = GrokBotButton.events(for: s)
-        let desc = e.map { "key=\($0.getIntegerValueField(.keyboardEventKeycode)) type=\($0.type.rawValue) down=\($0.type == .keyDown) opt=\($0.flags.contains(.maskAlternate)) shift=\($0.flags.contains(.maskShift)) cmd=\($0.flags.contains(.maskCommand)) ctrl=\($0.flags.contains(.maskControl))" }
+        let desc = e.map { "key=\($0.getIntegerValueField(.keyboardEventKeycode)) type=\($0.type.rawValue) flags=\($0.flags.rawValue) opt=\($0.flags.contains(.maskAlternate)) deviceOpt=\(($0.flags.rawValue & GrokBotSettings.deviceOption) != 0)" }
         log("events \(desc)")
         let keys = e.map { Int($0.getIntegerValueField(.keyboardEventKeycode)) }
-        let downs = e.map { $0.type == .keyDown }
-        let sequenceOK = keys == [kVK_Option, kVK_Space, kVK_Space, kVK_Option]
-            && downs == [true, true, false, false]
-            && e.count == 4
-            && e[0].flags.contains(.maskAlternate)
-            && e[1].flags.contains(.maskAlternate)
-            && e[2].flags.contains(.maskAlternate)
-            && !e[3].flags.contains(.maskAlternate)
-        log("event sequence modifierDown-keyDown-keyUp-modifierUp ok=\(sequenceOK)")
+        let optionBits = GrokBotSettings.deviceOption
+        let sequenceOK = e.count == 4
+            && keys == [kVK_Option, kVK_Space, kVK_Space, kVK_Option]
+            && e[0].type == .flagsChanged
+            && e[1].type == .keyDown
+            && e[2].type == .keyUp
+            && e[3].type == .flagsChanged
+            && e[0].flags.contains(.maskAlternate) && (e[0].flags.rawValue & optionBits) != 0
+            && e[1].flags.contains(.maskAlternate) && (e[1].flags.rawValue & optionBits) != 0
+            && e[2].flags.contains(.maskAlternate) && (e[2].flags.rawValue & optionBits) != 0
+            && !e[3].flags.contains(.maskAlternate) && (e[3].flags.rawValue & optionBits) == 0
+        log("event sequence flagsChanged-keyDown-keyUp-flagsChanged deviceOption=0x20 ok=\(sequenceOK)")
+        // Other modifiers keep their own device bits when present.
+        let chord = Shortcut(keyCode: UInt32(kVK_Space),
+                             modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey), key: "Space")
+        let chordEvents = GrokBotButton.events(for: chord)
+        let chordFlags = GrokBotSettings.cgFlags(chord.modifiers)
+        let chordOK = chordEvents.count == 10
+            && chordEvents.prefix(4).allSatisfy { $0.type == .flagsChanged }
+            && chordEvents[4].type == .keyDown && chordEvents[5].type == .keyUp
+            && chordEvents.suffix(4).allSatisfy { $0.type == .flagsChanged }
+            && (chordFlags.rawValue & GrokBotSettings.deviceControl) != 0
+            && (chordFlags.rawValue & GrokBotSettings.deviceShift) != 0
+            && (chordFlags.rawValue & GrokBotSettings.deviceCommand) != 0
+            && (chordFlags.rawValue & GrokBotSettings.deviceOption) != 0
+            && chordEvents[4].flags.rawValue == chordFlags.rawValue
+            && chordEvents.last?.flags.rawValue == 0
+        log("chord device bits ctrl=0x1 shift=0x2 cmd=0x8 opt=0x20 ok=\(chordOK)")
 
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = GrokBotButton.size
