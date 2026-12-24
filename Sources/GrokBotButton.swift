@@ -304,6 +304,34 @@ enum GrokBotFollow {
         return NSPoint(x: dx / dist * mag, y: dy / dist * mag)
     }
 
+    static let blinkMinInterval: TimeInterval = 3.5
+    static let blinkMaxInterval: TimeInterval = 6.5
+    static let idleBlinkDuration: TimeInterval = 0.14
+    static let clickBlinkDuration: TimeInterval = 0.15
+    static let doubleBlinkGap: TimeInterval = 0.08
+    static let doubleBlinkChance: Double = 0.18
+
+    /// Maps a unit random value onto the idle blink window, about 3.5–6.5 s.
+    static func blinkInterval(unit: Double) -> TimeInterval {
+        let u = min(max(unit, 0), 1)
+        return blinkMinInterval + (blinkMaxInterval - blinkMinInterval) * u
+    }
+
+    /// Blink phase: 0 open, 0.5 fully closed, 1 open again.
+    static func blinkAmount(progress t: CGFloat) -> CGFloat {
+        let u = min(max(t, 0), 1)
+        return u < 0.5 ? u * 2 : (1 - u) * 2
+    }
+
+    static func shouldDoubleBlink(unit: Double) -> Bool {
+        unit >= 0 && unit < doubleBlinkChance
+    }
+
+    /// Idle blinks run only while the globe is on screen and the user is not busy with it.
+    static func shouldScheduleBlink(visible: Bool, busy: Bool, dragging: Bool, clicking: Bool) -> Bool {
+        visible && !busy && !dragging && !clicking
+    }
+
     /// Keeps a pinned circle origin on a visible screen. Off-screen points snap onto `fallback`.
     static func clampPinned(_ origin: NSPoint, size: CGFloat, screens: [NSRect], fallback: NSRect) -> NSPoint {
         let circle = NSRect(origin: origin, size: NSSize(width: size, height: size))
@@ -330,6 +358,7 @@ enum GrokBotButton {
     private static var tick: Timer?
     private static var idleWork: DispatchWorkItem?
     private static var reappearWork: DispatchWorkItem?
+    private static var blinkWork: DispatchWorkItem?
     private static var lastMouse = NSEvent.mouseLocation
     private static var lastMove = Date.distantPast
     private static var showDistance: CGFloat = 0
@@ -337,6 +366,8 @@ enum GrokBotButton {
     private static var parked: GrokBotAnchor?
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
     static var isClickingButton = false
+    /// True while the globe is being dragged, so idle blinks pause until the drop.
+    static var isDraggingButton = false
 
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
 
@@ -368,6 +399,7 @@ enum GrokBotButton {
     static func stop() {
         idleWork?.cancel(); idleWork = nil
         reappearWork?.cancel(); reappearWork = nil
+        cancelBlink()
         tick?.invalidate(); tick = nil
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
@@ -469,10 +501,11 @@ enum GrokBotButton {
     static func trigger() {
         let resolved = GrokBotSettings.resolvedShortcut()
         Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(resolved.shortcut.display) source=\(resolved.source.rawValue)")
-        (panel?.contentView as? GrokBotButtonView)?.wink()
+        cancelBlink()
+        (panel?.contentView as? GrokBotButtonView)?.blink(duration: GrokBotFollow.clickBlinkDuration)
         machine.click()
         idleWork?.cancel(); idleWork = nil
-        // Keep the globe up long enough for the wink to be seen, then hide.
+        // Keep the globe up long enough for the blink to be seen, then hide.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             MainActor.assumeIsolated {
                 hide(animated: true)
@@ -591,8 +624,14 @@ enum GrokBotButton {
         reveal(at: NSEvent.mouseLocation, fade: false)
     }
 
+    static func cancelBlinkFromView() { cancelBlink() }
+
+    static func resumeBlinkFromView() { scheduleBlink() }
+
     static func drag(to mouse: NSPoint) {
         guard let p = panel else { return }
+        isDraggingButton = true
+        cancelBlink()
         idleWork?.cancel(); idleWork = nil
         let circle = NSRect(x: mouse.x - size / 2, y: mouse.y - size / 2, width: size, height: size)
         let screens = NSScreen.screens.map(\.visibleFrame)
@@ -610,6 +649,8 @@ enum GrokBotButton {
         if let screen = screen(for: center) { rememberPark(cursor: center, screen: screen) }
         if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
         machine.idleReady()
+        isDraggingButton = false
+        scheduleBlink()
         Diag.log("grok: drag dropped mode=\(GrokBotSettings.movement.rawValue) half=\(parked?.half.rawValue ?? "-")")
         return true
     }
@@ -692,6 +733,7 @@ enum GrokBotButton {
             p.alphaValue = 1
         }
         machine.enable()
+        scheduleBlink()
     }
 
     /// After a pause, glide from the current frame to the new target beside the cursor.
@@ -729,8 +771,52 @@ enum GrokBotButton {
         }
     }
 
+    private static func cancelBlink() {
+        blinkWork?.cancel()
+        blinkWork = nil
+    }
+
+    /// One-shot idle blink. Reschedules itself only while the globe stays visible.
+    private static func scheduleBlink() {
+        cancelBlink()
+        guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
+                                                dragging: isDraggingButton, clicking: isClickingButton) else { return }
+        let delay = GrokBotFollow.blinkInterval(unit: Double.random(in: 0...1))
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                blinkWork = nil
+                guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
+                                                        dragging: isDraggingButton, clicking: isClickingButton) else { return }
+                playIdleBlink()
+            }
+        }
+        blinkWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private static func playIdleBlink() {
+        let view = panel?.contentView as? GrokBotButtonView
+        let duration = GrokBotFollow.idleBlinkDuration
+        let doubled = GrokBotFollow.shouldDoubleBlink(unit: Double.random(in: 0...1))
+        view?.blink(duration: duration)
+        let wait = duration + (doubled ? GrokBotFollow.doubleBlinkGap + duration : 0)
+        if doubled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration + GrokBotFollow.doubleBlinkGap) {
+                MainActor.assumeIsolated {
+                    guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
+                                                            dragging: isDraggingButton, clicking: isClickingButton) else { return }
+                    (panel?.contentView as? GrokBotButtonView)?.blink(duration: duration)
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            MainActor.assumeIsolated { scheduleBlink() }
+        }
+    }
+
     private static func hide(animated: Bool) {
         if isClickingButton { return }
+        cancelBlink()
         guard let p = panel, p.isVisible else { return }
         if animated {
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -818,7 +904,8 @@ private final class GrokBotButtonView: NSView {
     private var dragged = false
     private var dragStart = NSPoint.zero
     private var eyeOffset = NSPoint.zero
-    private var winkAmount: CGFloat = 0
+    private var blinkAmount: CGFloat = 0
+    private var blinkGeneration = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -893,15 +980,13 @@ private final class GrokBotButtonView: NSView {
         let pillW: CGFloat = 6.6, pillH: CGFloat = 21.75, gap: CGFloat = 6.3
         let total = pillW * 2 + gap
         let x0 = bounds.midX - total / 2 + eyeOffset.x
-        let y0 = bounds.midY - pillH / 2 + eyeOffset.y
-        NSBezierPath(roundedRect: NSRect(x: x0, y: y0, width: pillW, height: pillH), xRadius: pillW / 2, yRadius: pillW / 2).fill()
-        // Right eye winks: squash into a short horizontal bar, then pop open again.
-        let rightH = pillH + (3.2 - pillH) * winkAmount
-        let rightW = pillW + (11 - pillW) * winkAmount
-        let rightX = x0 + pillW + gap - (rightW - pillW) / 2
-        let rightY = bounds.midY - rightH / 2 + eyeOffset.y
-        NSBezierPath(roundedRect: NSRect(x: rightX, y: rightY, width: rightW, height: rightH),
-                     xRadius: min(rightW, rightH) / 2, yRadius: min(rightW, rightH) / 2).fill()
+        // Both eyes squash vertically while blinking, then reopen to the tall pills.
+        let eyeH = pillH + (2.4 - pillH) * blinkAmount
+        let eyeY = bounds.midY - eyeH / 2 + eyeOffset.y
+        let radius = min(pillW, eyeH) / 2
+        NSBezierPath(roundedRect: NSRect(x: x0, y: eyeY, width: pillW, height: eyeH), xRadius: radius, yRadius: radius).fill()
+        let rightX = x0 + pillW + gap
+        NSBezierPath(roundedRect: NSRect(x: rightX, y: eyeY, width: pillW, height: eyeH), xRadius: radius, yRadius: radius).fill()
     }
 
     func look(at pointer: NSPoint, center: NSPoint) {
@@ -913,13 +998,15 @@ private final class GrokBotButtonView: NSView {
         needsDisplay = true
     }
 
-    func wink() {
+    func blink(duration: TimeInterval) {
+        blinkGeneration += 1
+        let generation = blinkGeneration
         let steps = 10
         for i in 0...steps {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16 * Double(i) / Double(steps)) { [weak self] in
-                guard let self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration * Double(i) / Double(steps)) { [weak self] in
+                guard let self, self.blinkGeneration == generation else { return }
                 let t = CGFloat(i) / CGFloat(steps)
-                self.winkAmount = t < 0.5 ? t * 2 : (1 - t) * 2
+                self.blinkAmount = GrokBotFollow.blinkAmount(progress: t)
                 self.needsDisplay = true
             }
         }
@@ -941,6 +1028,7 @@ private final class GrokBotButtonView: NSView {
         dragged = false
         dragStart = NSEvent.mouseLocation
         GrokBotButton.isClickingButton = true
+        GrokBotButton.cancelBlinkFromView()
         Diag.log("grok: mouseDown trusted=\(Access.trusted)")
     }
 
@@ -961,6 +1049,7 @@ private final class GrokBotButtonView: NSView {
             return
         }
         if inside { GrokBotButton.trigger() }
+        else { GrokBotButton.resumeBlinkFromView() }
     }
 }
 
@@ -1146,6 +1235,18 @@ enum GrokBotSelfTest {
             && eyeRight.x > 0 && abs(eyeRight.y) < 0.01 && hypot(eyeRight.x, eyeRight.y) <= 5.5
             && eyeUpLeft.x < 0 && eyeUpLeft.y > 0 && hypot(eyeUpLeft.x, eyeUpLeft.y) <= 5.5
         log("eyes center=\(eyeStill == .zero) right=\(eyeRight.x > 0) upLeft=\(eyeUpLeft.x < 0 && eyeUpLeft.y > 0) clamp=\(eyesOK)")
+        let blinkOpen = GrokBotFollow.blinkAmount(progress: 0)
+        let blinkClosed = GrokBotFollow.blinkAmount(progress: 0.5)
+        let blinkReopen = GrokBotFollow.blinkAmount(progress: 1)
+        let blinkMin = GrokBotFollow.blinkInterval(unit: 0)
+        let blinkMax = GrokBotFollow.blinkInterval(unit: 1)
+        let blinkMid = GrokBotFollow.blinkInterval(unit: 0.5)
+        let blinkIdle = GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: false, clicking: false)
+        let blinkHidden = !GrokBotFollow.shouldScheduleBlink(visible: false, busy: false, dragging: false, clicking: false)
+        let blinkPaused = !GrokBotFollow.shouldScheduleBlink(visible: true, busy: true, dragging: false, clicking: false)
+            && !GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: true, clicking: false)
+            && !GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: false, clicking: true)
+        log("blink open=\(blinkOpen == 0) closed=\(blinkClosed == 1) reopen=\(blinkReopen == 0) interval=\(blinkMin >= 3.5 && blinkMax <= 6.5 && blinkMid > blinkMin && blinkMid < blinkMax) idle=\(blinkIdle) hidden=\(blinkHidden) paused=\(blinkPaused) double=\(GrokBotFollow.shouldDoubleBlink(unit: 0.1) && !GrokBotFollow.shouldDoubleBlink(unit: 0.5)) duration=\(GrokBotFollow.idleBlinkDuration == 0.14 && GrokBotFollow.clickBlinkDuration == 0.15)")
         NSApp.terminate(nil)
     }
 }
