@@ -380,8 +380,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text(grokMovementHelp)
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(GrokBotSettings.isInstalled() ? grokMovementHelp : "Grok Bot isn't installed on this Mac. The button opens Grok Bot's Point and Chat, so without it there is nothing to open.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {

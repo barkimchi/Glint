@@ -22,13 +22,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SelfTest.run(out: URL(fileURLWithPath: args[i + 1]))
             return
         }
+        if let i = args.firstIndex(of: "--grok-button-demo"), i + 1 < args.count { GrokBotDemo.run(out: args[i + 1]); return }
+        if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
         AppController.shared.start()
         if args.contains("--settings") { SettingsWindow.show() }
         if args.contains("--ring-open") { ActionRing.show(); if let f = ActionRing.frame { ScrollTest.log("ring frame", Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)) } } // for screenshots of the ring
         if args.contains("--ring-selftest") { RingSelfTest.run() }
         if let i = args.firstIndex(of: "--pile-test"), i + 1 < args.count { PileTest.run(URL(fileURLWithPath: args[i + 1])); return }
         if args.contains("--emoji-selftest") { EmojiSelfTest.run(); return }
-        if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
         if args.contains("--grok-button-trigger-test") { GrokBotButton.runTriggerTest(); return }
         if args.contains("--trackpad-selftest") { TrackpadControls.selfTest(); NSApp.terminate(nil); return }
         if args.contains("--tour-capture-test") { TourCaptureTest.run() }

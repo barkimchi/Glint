@@ -80,7 +80,21 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 <br>
 
-## 🪄 New in 0.2.3: the screenshot pile
+## 🤖 New in 0.2.9: Grok Bot, one click away
+
+<table>
+  <tr>
+    <td width="55%"><img src="docs/grok-bot.gif" alt="A small white globe with two eyes glides after the pointer, watches it move, blinks when clicked, fades away and comes back" width="100%"></td>
+    <td width="45%">
+      Have <b>Grok Bot</b>? A small globe floats near your pointer. <b>Click it</b> and Point and Chat opens, with the shortcut you already use.<br><br>
+      <b>Drag it</b> anywhere, or <b>right-click</b> to choose: follow the pointer, keep to one half of the screen, or stay put.
+    </td>
+  </tr>
+</table>
+
+<br>
+
+## 🪄 The screenshot pile
 
 <table>
   <tr>
@@ -140,9 +154,10 @@ Esc cancels any selection. Change any shortcut in Settings.
 
 - **Install**: unzip, drag `Glint.app` to Applications, open it. Releases are signed and notarized by Apple.
 - **Updates**: Glint checks on its own and verifies each update before installing. The menu has Check for Updates too.
-- **Permissions**: Screen Recording for everything. Accessibility for full-page and scrolling capture, keystrokes and the middle-click and three-finger-click popup. Microphone only if you turn it on. Trackpad edges need nothing extra.
+- **Permissions**: Screen Recording for everything. Accessibility for full-page and scrolling capture, keystrokes, the middle-click and three-finger-click popup, and the Grok Bot button. Microphone only if you turn it on. Trackpad edges need nothing extra.
 - **Middle click**: while the popup is on, Glint takes the middle button system-wide. Turn it off from the menu bar.
 - **Three-finger click**: pressing the trackpad down with three fingers opens the popup too. Turn it off in Settings > Trackpad. It stays off while macOS's Three Finger Drag is on.
+- **Grok Bot button**: on by default only when Grok Bot is installed. Hide it from its right-click menu, the menu bar or Settings > Grok Bot. Grok Bot is a separate app, and Glint isn't affiliated with it.
 - **Files**: screenshots save to Desktop/Glint Screenshots by default. History lives in `~/Library/Application Support/Glint/History`.
 </details>
 
