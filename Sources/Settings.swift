@@ -334,7 +334,7 @@ struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("grok", "Grok Bot", "pause.circle", grokSummary) {
-                Toggle("Show a floating button after the pointer pauses", isOn: $grokOn)
+                Toggle("Keep a floating Grok Bot button near the pointer", isOn: $grokOn)
                     .onChange(of: grokOn) { _, v in GrokBotSettings.enabled = v }
                 if grokOn {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
@@ -366,7 +366,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text("The button sits just off the pointer and never takes focus. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
+                Text("The button stays near the pointer and never takes focus. After a short pause it glides to a new spot. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {
@@ -534,7 +534,7 @@ struct SettingsView: View {
     }
 
     private var grokSummary: String {
-        grokOn ? "\(GrokBotSettings.delayChoices.first { $0.0 == grokDelay }?.1 ?? "1.5 s") · \(grokShortcut.display)" : "Off"
+        grokOn ? "\(GrokBotSettings.delayChoices.first { $0.0 == grokDelay }?.1 ?? "0.5 s") · \(grokShortcut.display)" : "Off"
     }
 
     /// A card with a clickable header (icon, title, current state, chevron) that opens to its settings.

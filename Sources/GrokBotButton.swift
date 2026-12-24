@@ -1,25 +1,29 @@
 import AppKit
 import Carbon.HIToolbox
+import QuartzCore
 
-/// Floating Grok Bot button. After the pointer pauses, a small white circle appears just off the
-/// cursor; one click posts Grok Bot's Point and Chat shortcut (⌥Space by default) without taking
-/// focus from the app in front.
+/// Floating Grok Bot button. While the feature is on, a white circle stays near the pointer
+/// and glides to a new spot after a short pause. One click posts Grok Bot's Point and Chat
+/// shortcut (⌥Space by default) without taking focus from the app in front.
 @MainActor
 enum GrokBotSettings {
     private static let d = UserDefaults.standard
 
-    /// Off until turned on: the button follows the pointer, so it stays opt-in like Trackpad.
+    static let defaultEnabled = true
+    static let defaultDelay = 0.5
+
+    /// On by default. Turning it off in Settings or the menu bar stays off across launches.
     static var enabled: Bool {
-        get { d.object(forKey: "grok.enabled") as? Bool ?? false }
+        get { d.object(forKey: "grok.enabled") as? Bool ?? defaultEnabled }
         set { d.set(newValue, forKey: "grok.enabled"); GrokBotButton.apply() }
     }
 
-    static let delayChoices: [(Double, String)] = [(1.0, "1.0 s"), (1.5, "1.5 s"), (2.0, "2.0 s"), (3.0, "3.0 s")]
+    static let delayChoices: [(Double, String)] = [(0.3, "0.3 s"), (0.5, "0.5 s"), (1.0, "1.0 s"), (1.5, "1.5 s")]
 
     static var delay: Double {
         get {
-            let v = d.object(forKey: "grok.delay") as? Double ?? 1.5
-            return delayChoices.contains(where: { $0.0 == v }) ? v : 1.5
+            let v = d.object(forKey: "grok.delay") as? Double ?? defaultDelay
+            return delayChoices.contains(where: { $0.0 == v }) ? v : defaultDelay
         }
         set { d.set(newValue, forKey: "grok.delay") }
     }
@@ -62,12 +66,20 @@ enum GrokBotSettings {
     }
 }
 
-/// Idle-follow state. Kept separate from the panel so `--grok-button-selftest` can step it.
+/// Follow state. Kept separate from the panel so `--grok-button-selftest` can step it.
 struct GrokBotMachine: Equatable {
-    enum Phase: String { case hidden, waiting, shown, suppressed, held }
+    enum Phase: String { case hidden, shown, waiting, suppressed, busy }
 
     var phase: Phase = .hidden
     var hovering = false
+
+    /// Visible while shown or waiting: pointer moves leave the button where it is.
+    var staysVisible: Bool { phase == .shown || phase == .waiting }
+
+    mutating func enable() {
+        hovering = false
+        phase = .shown
+    }
 
     mutating func moved(onButton: Bool, towardButton: Bool) {
         hovering = onButton
@@ -76,20 +88,20 @@ struct GrokBotMachine: Equatable {
             phase = .waiting
             return
         }
-        if phase == .held { return }
+        if phase == .busy || phase == .hidden { return }
         if phase == .shown && (onButton || towardButton) { return }
         hovering = onButton
         phase = .waiting
     }
 
-    /// Drag, scroll, typing, or a Glint capture / popup / editor flow.
-    mutating func hold() {
+    /// Glint capture, recording, popup, editor, picker, or onboarding.
+    mutating func busy() {
         hovering = false
-        if phase != .suppressed { phase = .held }
+        if phase != .suppressed { phase = .busy }
     }
 
-    mutating func releaseHold() {
-        if phase == .held { phase = .waiting }
+    mutating func releaseBusy() {
+        if phase == .busy { phase = .waiting }
     }
 
     mutating func idleReady() {
@@ -101,6 +113,10 @@ struct GrokBotMachine: Equatable {
         phase = .suppressed
     }
 
+    mutating func reappear() {
+        if phase == .suppressed { phase = .waiting }
+    }
+
     mutating func disable() {
         hovering = false
         phase = .hidden
@@ -109,20 +125,24 @@ struct GrokBotMachine: Equatable {
 
 @MainActor
 enum GrokBotButton {
-    static let size: CGFloat = 38
+    static let size: CGFloat = 57
     static let offset: CGFloat = 30
-    static let halo: CGFloat = 10
+    static let halo: CGFloat = 12
+    static let glideDuration: TimeInterval = 0.18
+    static let reappearAfter: TimeInterval = 0.8
 
     private static var panel: GrokBotPanel?
     private static var machine = GrokBotMachine()
     private static var monitors: [Any] = []
     private static var tick: Timer?
     private static var idleWork: DispatchWorkItem?
+    private static var reappearWork: DispatchWorkItem?
     private static var lastMouse = NSEvent.mouseLocation
     private static var lastMove = Date.distantPast
-    private static var lastKey = Date.distantPast
     private static var showDistance: CGFloat = 0
-    private static var holding = false
+    private static var glintHolding = false
+    /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
+    static var isClickingButton = false
 
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
 
@@ -141,12 +161,19 @@ enum GrokBotButton {
             }
         }
         lastMouse = NSEvent.mouseLocation
-        machine.disable()
-        hide(animated: false)
+        lastMove = Date()
+        if glintBusy {
+            machine.busy()
+            hide(animated: false)
+        } else {
+            machine.enable()
+            reveal(at: lastMouse, fade: true)
+        }
     }
 
     static func stop() {
         idleWork?.cancel(); idleWork = nil
+        reappearWork?.cancel(); reappearWork = nil
         tick?.invalidate(); tick = nil
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
@@ -157,7 +184,7 @@ enum GrokBotButton {
 
     /// Places the button ~30 pt below-right of the cursor, flipping and clamping so it stays
     /// inside `visible` and never covers the pointer.
-    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 38, offset: CGFloat = 30) -> NSRect {
+    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
         let candidates = [
             NSPoint(x: cursor.x + offset, y: cursor.y - offset - size),             // below-right
             NSPoint(x: cursor.x - offset - size, y: cursor.y - offset - size),      // below-left
@@ -191,25 +218,76 @@ enum GrokBotButton {
         return r
     }
 
-    /// The keystroke, built separately so the test can check it without sending it.
+    /// Modifier downs, main key down/up, then modifier ups. Built separately so the test can
+    /// check the sequence without posting it. Electron and other global hotkey listeners often
+    /// miss a bare keyDown/keyUp that only sets `.maskAlternate`.
     static func events(for shortcut: Shortcut) -> [CGEvent] {
         let src = CGEventSource(stateID: .hidSystemState)
-        let key = CGKeyCode(shortcut.keyCode)
-        guard let down = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true),
-              let up = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false) else { return [] }
-        let flags = GrokBotSettings.cgFlags(shortcut.modifiers)
-        down.flags = flags
-        up.flags = flags
-        return [down, up]
+        var held: UInt32 = 0
+        var out: [CGEvent] = []
+        func flags(_ carbon: UInt32) -> CGEventFlags { GrokBotSettings.cgFlags(carbon) }
+        func append(key: CGKeyCode, down: Bool, modifiers: UInt32) {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down) else { return }
+            // Modifier keys otherwise come out as flagsChanged, which many listeners ignore.
+            e.type = down ? .keyDown : .keyUp
+            e.flags = flags(modifiers)
+            out.append(e)
+        }
+        let mods: [(UInt32, CGKeyCode)] = [
+            (UInt32(controlKey), CGKeyCode(kVK_Control)),
+            (UInt32(optionKey), CGKeyCode(kVK_Option)),
+            (UInt32(shiftKey), CGKeyCode(kVK_Shift)),
+            (UInt32(cmdKey), CGKeyCode(kVK_Command)),
+        ]
+        for (bit, code) in mods where shortcut.modifiers & bit != 0 {
+            held |= bit
+            append(key: code, down: true, modifiers: held)
+        }
+        append(key: CGKeyCode(shortcut.keyCode), down: true, modifiers: held)
+        append(key: CGKeyCode(shortcut.keyCode), down: false, modifiers: held)
+        for (bit, code) in mods.reversed() where shortcut.modifiers & bit != 0 {
+            held &= ~bit
+            append(key: code, down: false, modifiers: held)
+        }
+        return out
     }
 
     static func trigger() {
+        Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(GrokBotSettings.shortcut.display)")
         machine.click()
         hide(animated: true)
         idleWork?.cancel(); idleWork = nil
-        guard Access.ensure("Grok Bot button") else { return }
-        Diag.log("grok: posting \(GrokBotSettings.shortcut.display)")
-        for e in events(for: GrokBotSettings.shortcut) { e.post(tap: .cghidEventTap) }
+        scheduleReappear()
+        // Let the mouse click finish before the global shortcut fires.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            MainActor.assumeIsolated { postShortcut() }
+        }
+    }
+
+    private static func postShortcut() {
+        Diag.log("grok: Access.trusted=\(Access.trusted)")
+        guard Access.ensure("Grok Bot button") else {
+            Diag.log("grok: Accessibility missing, shortcut not posted")
+            return
+        }
+        let shortcut = GrokBotSettings.shortcut
+        let sequence = events(for: shortcut)
+        Diag.log("grok: posting \(shortcut.display) events=\(sequence.count)")
+        post(sequence, index: 0)
+    }
+
+    /// Posts one event, then waits ~18 ms before the next so listeners see a real chord.
+    private static func post(_ sequence: [CGEvent], index: Int) {
+        guard index < sequence.count else {
+            Diag.log("grok: shortcut posted")
+            return
+        }
+        let e = sequence[index]
+        Diag.log("grok: post key=\(e.getIntegerValueField(.keyboardEventKeycode)) down=\(e.type == .keyDown) flags=\(e.flags.rawValue)")
+        e.post(tap: .cghidEventTap)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.018) {
+            MainActor.assumeIsolated { post(sequence, index: index + 1) }
+        }
     }
 
     // MARK: Follow
@@ -223,29 +301,39 @@ enum GrokBotButton {
             lastMove = Date()
             handleMove(mouse)
         }
-        let busy = glintBusy || NSEvent.pressedMouseButtons != 0
-            || Date().timeIntervalSince(lastKey) < 0.45
-        if busy {
-            if !holding { holding = true; machine.hold(); hide(animated: true); idleWork?.cancel(); idleWork = nil }
-        } else if holding {
-            holding = false
-            machine.releaseHold()
+        // A click on the button holds the mouse button down; never hide or treat that as busy.
+        if isClickingButton || pointerOnButton(mouse) { return }
+        if glintBusy {
+            if !glintHolding {
+                glintHolding = true
+                machine.busy()
+                hide(animated: true)
+                idleWork?.cancel(); idleWork = nil
+            }
+        } else if glintHolding {
+            glintHolding = false
+            machine.releaseBusy()
             scheduleIdle()
         } else if machine.phase == .waiting, Date().timeIntervalSince(lastMove) >= GrokBotSettings.delay {
-            reveal(at: mouse)
+            glide(at: mouse)
         }
     }
 
     private static func handleMove(_ mouse: NSPoint) {
+        if isClickingButton || pointerOnButton(mouse) { return }
+        if glintBusy {
+            machine.busy()
+            hide(animated: true)
+            idleWork?.cancel(); idleWork = nil
+            return
+        }
         let onButton = pointerOnButton(mouse)
         let toward = pointerTowardButton(mouse)
-        let before = machine.phase
         machine.moved(onButton: onButton, towardButton: toward)
         if machine.phase == .shown {
             idleWork?.cancel(); idleWork = nil
             return
         }
-        if before == .shown || isVisible { hide(animated: true) }
         if machine.phase == .waiting { scheduleIdle() }
     }
 
@@ -254,33 +342,78 @@ enum GrokBotButton {
         let delay = GrokBotSettings.delay
         let work = DispatchWorkItem {
             MainActor.assumeIsolated {
-                guard GrokBotSettings.enabled, machine.phase == .waiting, !holding, !glintBusy else { return }
-                reveal(at: NSEvent.mouseLocation)
+                guard GrokBotSettings.enabled, machine.phase == .waiting, !glintBusy else { return }
+                glide(at: NSEvent.mouseLocation)
             }
         }
         idleWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private static func reveal(at mouse: NSPoint) {
-        guard GrokBotSettings.enabled, !holding, !glintBusy else { return }
+    private static func scheduleReappear() {
+        reappearWork?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                guard GrokBotSettings.enabled, machine.phase == .suppressed, !glintBusy else { return }
+                machine.reappear()
+                glide(at: NSEvent.mouseLocation)
+            }
+        }
+        reappearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + reappearAfter, execute: work)
+    }
+
+    /// First show, or return after a hide. Places the button immediately near the cursor.
+    private static func reveal(at mouse: NSPoint, fade: Bool) {
+        guard GrokBotSettings.enabled, !glintBusy else { return }
+        if machine.phase == .waiting { machine.idleReady() }
+        if machine.phase == .hidden { machine.enable() }
+        guard machine.phase == .shown || machine.phase == .waiting else { return }
         machine.idleReady()
-        guard machine.phase == .shown else { return }
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
         let f = frame(cursor: mouse, visible: screen.visibleFrame)
         showDistance = hypot(mouse.x - f.midX, mouse.y - f.midY)
         p.setFrame(f, display: true)
         (p.contentView as? GrokBotButtonView)?.refreshTip()
-        p.alphaValue = 0
         p.orderFrontRegardless()
+        if fade {
+            p.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                p.animator().alphaValue = 1
+            }
+        } else {
+            p.alphaValue = 1
+        }
+        machine.enable()
+    }
+
+    /// After a pause, glide from the current frame to the new target beside the cursor.
+    private static func glide(at mouse: NSPoint) {
+        guard GrokBotSettings.enabled, !glintBusy else { return }
+        machine.idleReady()
+        guard machine.phase == .shown else { return }
+        ensurePanel()
+        guard let p = panel, let screen = screen(for: mouse) else { return }
+        let f = frame(cursor: mouse, visible: screen.visibleFrame)
+        showDistance = hypot(mouse.x - f.midX, mouse.y - f.midY)
+        (p.contentView as? GrokBotButtonView)?.refreshTip()
+        if !p.isVisible || p.alphaValue < 0.05 {
+            reveal(at: mouse, fade: true)
+            return
+        }
+        if p.frame.equalTo(f) { return }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            p.animator().alphaValue = 1
+            ctx.duration = glideDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().setFrame(f, display: true)
         }
     }
 
     private static func hide(animated: Bool) {
+        if isClickingButton { return }
         guard let p = panel, p.isVisible else { return }
         if animated {
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -288,7 +421,7 @@ enum GrokBotButton {
                 p.animator().alphaValue = 0
             }, completionHandler: {
                 MainActor.assumeIsolated {
-                    if GrokBotButton.machine.phase != .shown { p.orderOut(nil) }
+                    if !GrokBotButton.machine.staysVisible { p.orderOut(nil) }
                 }
             })
         } else {
@@ -298,12 +431,12 @@ enum GrokBotButton {
     }
 
     private static func pointerOnButton(_ mouse: NSPoint) -> Bool {
-        guard let p = panel, p.isVisible, machine.phase == .shown else { return false }
+        guard let p = panel, p.isVisible, machine.staysVisible else { return false }
         return NSMouseInRect(mouse, p.frame.insetBy(dx: -halo, dy: -halo), false)
     }
 
     private static func pointerTowardButton(_ mouse: NSPoint) -> Bool {
-        guard let p = panel, p.isVisible, machine.phase == .shown else { return false }
+        guard let p = panel, p.isVisible, machine.staysVisible else { return false }
         let d = hypot(mouse.x - p.frame.midX, mouse.y - p.frame.midY)
         return d <= showDistance + 8
     }
@@ -340,50 +473,15 @@ enum GrokBotButton {
 
     private static func installMonitors() {
         let move: (NSEvent) -> Void = { _ in
-            MainActor.assumeIsolated { handleMove(NSEvent.mouseLocation); lastMouse = NSEvent.mouseLocation; lastMove = Date() }
-        }
-        let down: (NSEvent) -> Void = { e in
             MainActor.assumeIsolated {
-                if let p = panel, e.window === p || pointerOnButton(NSEvent.mouseLocation) { return }
-                machine.hold(); holding = true
-                hide(animated: true)
-                idleWork?.cancel(); idleWork = nil
-            }
-        }
-        let key: (NSEvent) -> Void = { _ in
-            MainActor.assumeIsolated {
-                lastKey = Date()
-                machine.hold(); holding = true
-                hide(animated: true)
-                idleWork?.cancel(); idleWork = nil
-            }
-        }
-        let scroll: (NSEvent) -> Void = { _ in
-            MainActor.assumeIsolated {
+                lastMouse = NSEvent.mouseLocation
                 lastMove = Date()
-                machine.hold(); holding = true
-                hide(animated: true)
-                idleWork?.cancel(); idleWork = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    MainActor.assumeIsolated {
-                        if holding, NSEvent.pressedMouseButtons == 0, Date().timeIntervalSince(lastKey) >= 0.45, !glintBusy {
-                            holding = false
-                            machine.releaseHold()
-                            scheduleIdle()
-                        }
-                    }
-                }
+                handleMove(lastMouse)
             }
         }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: move) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { e in move(e); return e }) { monitors.append(l) }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown], handler: down) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown], handler: { e in down(e); return e }) { monitors.append(l) }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: scroll) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { e in scroll(e); return e }) { monitors.append(l) }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: key) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in key(e); return e }) { monitors.append(l) }
     }
 }
 
@@ -429,7 +527,7 @@ private final class GrokBotButtonView: NSView {
         circle.stroke()
 
         NSColor.black.setFill()
-        let pillW: CGFloat = 4.4, pillH: CGFloat = 14.5, gap: CGFloat = 4.2
+        let pillW: CGFloat = 6.6, pillH: CGFloat = 21.75, gap: CGFloat = 6.3
         let total = pillW * 2 + gap
         let x0 = bounds.midX - total / 2
         let y0 = bounds.midY - pillH / 2
@@ -456,17 +554,23 @@ private final class GrokBotButtonView: NSView {
         }
     }
 
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        GrokBotButton.isClickingButton = true
+        Diag.log("grok: mouseDown trusted=\(Access.trusted)")
+    }
 
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         pressed = false
+        GrokBotButton.isClickingButton = false
+        Diag.log("grok: mouseUp inside=\(inside) trusted=\(Access.trusted)")
         if inside { GrokBotButton.trigger() }
     }
 }
 
-/// `--grok-button-selftest`: default shortcut, keystroke synthesis (without posting), placement
-/// clamping, and the idle state machine.
+/// `--grok-button-selftest`: defaults, keystroke synthesis (without posting), 57 pt placement,
+/// persistent visibility, glide-on-idle, Glint-busy hide, and click suppress/reappear.
 @MainActor
 enum GrokBotSelfTest {
     static func run() {
@@ -474,9 +578,28 @@ enum GrokBotSelfTest {
         let log = { (s: String) in ScrollTest.log("grok-button-selftest " + s) }
         let s = GrokBotSettings.defaultShortcut
         log("default shortcut=\(s.display) keyCode=\(s.keyCode) option=\(s.modifiers & UInt32(optionKey) != 0) shift=\(s.modifiers & UInt32(shiftKey) != 0) cmd=\(s.modifiers & UInt32(cmdKey) != 0) ctrl=\(s.modifiers & UInt32(controlKey) != 0)")
+        log("defaults enabled=\(GrokBotSettings.defaultEnabled) delay=\(GrokBotSettings.defaultDelay) size=\(Int(GrokBotButton.size)) choices=\(GrokBotSettings.delayChoices.map { $0.1 }.joined(separator: ","))")
+        let savedEnabled = UserDefaults.standard.object(forKey: "grok.enabled")
+        let savedDelay = UserDefaults.standard.object(forKey: "grok.delay")
+        UserDefaults.standard.removeObject(forKey: "grok.enabled")
+        UserDefaults.standard.removeObject(forKey: "grok.delay")
+        log("unset enabled=\(GrokBotSettings.enabled) delay=\(GrokBotSettings.delay)")
+        if let savedEnabled { UserDefaults.standard.set(savedEnabled, forKey: "grok.enabled") }
+        if let savedDelay { UserDefaults.standard.set(savedDelay, forKey: "grok.delay") }
+
         let e = GrokBotButton.events(for: s)
-        let desc = e.map { "key=\($0.getIntegerValueField(.keyboardEventKeycode)) down=\($0.type == .keyDown) opt=\($0.flags.contains(.maskAlternate)) shift=\($0.flags.contains(.maskShift)) cmd=\($0.flags.contains(.maskCommand)) ctrl=\($0.flags.contains(.maskControl))" }
+        let desc = e.map { "key=\($0.getIntegerValueField(.keyboardEventKeycode)) type=\($0.type.rawValue) down=\($0.type == .keyDown) opt=\($0.flags.contains(.maskAlternate)) shift=\($0.flags.contains(.maskShift)) cmd=\($0.flags.contains(.maskCommand)) ctrl=\($0.flags.contains(.maskControl))" }
         log("events \(desc)")
+        let keys = e.map { Int($0.getIntegerValueField(.keyboardEventKeycode)) }
+        let downs = e.map { $0.type == .keyDown }
+        let sequenceOK = keys == [kVK_Option, kVK_Space, kVK_Space, kVK_Option]
+            && downs == [true, true, false, false]
+            && e.count == 4
+            && e[0].flags.contains(.maskAlternate)
+            && e[1].flags.contains(.maskAlternate)
+            && e[2].flags.contains(.maskAlternate)
+            && !e[3].flags.contains(.maskAlternate)
+        log("event sequence modifierDown-keyDown-keyUp-modifierUp ok=\(sequenceOK)")
 
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = GrokBotButton.size
@@ -490,7 +613,7 @@ enum GrokBotSelfTest {
         let mid = NSPoint(x: 720, y: 450)
         let midFrame = GrokBotButton.frame(cursor: mid, visible: visible)
         let expect = NSRect(x: mid.x + offset, y: mid.y - offset - size, width: size, height: size)
-        log("place center preferred dx=\(Int(midFrame.minX - mid.x)) dyTop=\(Int(mid.y - midFrame.maxY)) match=\(midFrame.equalTo(expect))")
+        log("place center preferred dx=\(Int(midFrame.minX - mid.x)) dyTop=\(Int(mid.y - midFrame.maxY)) size=\(Int(midFrame.width)) match=\(midFrame.equalTo(expect))")
         check("center", mid)
         check("left", NSPoint(x: 2, y: 450))
         check("right", NSPoint(x: 1438, y: 450))
@@ -502,27 +625,34 @@ enum GrokBotSelfTest {
         check("topRight", NSPoint(x: 1438, y: 898))
 
         var m = GrokBotMachine()
-        log("state start=\(m.phase.rawValue)")
+        log("state start=\(m.phase.rawValue) visible=\(m.staysVisible)")
+        m.enable()
+        log("state launch=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.moved(onButton: false, towardButton: false)
-        log("state after move=\(m.phase.rawValue)")
+        log("state after move=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.idleReady()
-        log("state after idle=\(m.phase.rawValue)")
+        log("state after idle glide=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.moved(onButton: true, towardButton: true)
-        log("state hover button=\(m.phase.rawValue) hovering=\(m.hovering)")
+        log("state hover button=\(m.phase.rawValue) hovering=\(m.hovering) visible=\(m.staysVisible)")
         m.moved(onButton: false, towardButton: true)
-        log("state toward button=\(m.phase.rawValue)")
-        m.hold()
-        log("state after drag/type=\(m.phase.rawValue)")
-        m.releaseHold()
-        log("state after hold release=\(m.phase.rawValue)")
+        log("state toward button=\(m.phase.rawValue) visible=\(m.staysVisible)")
+        m.busy()
+        log("state glint busy=\(m.phase.rawValue) visible=\(m.staysVisible)")
+        m.releaseBusy()
+        log("state after busy=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.idleReady()
-        log("state shown again=\(m.phase.rawValue)")
+        log("state shown again=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.click()
-        log("state after click=\(m.phase.rawValue)")
+        log("state after click=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.idleReady()
-        log("state idle while suppressed=\(m.phase.rawValue)")
+        log("state idle while suppressed=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.moved(onButton: false, towardButton: false)
-        log("state after next move=\(m.phase.rawValue)")
+        log("state after next move=\(m.phase.rawValue) visible=\(m.staysVisible)")
+        m.idleReady()
+        log("state reappear after pause=\(m.phase.rawValue) visible=\(m.staysVisible)")
+        m.click()
+        m.reappear()
+        log("state reappear after moment=\(m.phase.rawValue) visible=\(m.staysVisible)")
         NSApp.terminate(nil)
     }
 }
