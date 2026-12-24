@@ -291,6 +291,7 @@ struct SettingsView: View {
     @State private var appIcon = AppTarget.icon
     @State private var grokOn = GrokBotSettings.enabled
     @State private var grokDelay = GrokBotSettings.delay
+    @State private var grokMovement = GrokBotSettings.movement
     @State private var grokShortcut = GrokBotSettings.shortcut
     @State private var grokSource = GrokBotSettings.resolvedShortcut().source
     @State private var grokManual = GrokBotSettings.hasManualShortcut
@@ -341,10 +342,18 @@ struct SettingsView: View {
                 if grokOn {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                         GridRow {
-                            Text("Pause delay").frame(width: 150, alignment: .leading)
-                            Picker("", selection: $grokDelay) { ForEach(GrokBotSettings.delayChoices, id: \.0) { Text($0.1).tag($0.0) } }
-                                .labelsHidden().frame(width: 120)
-                                .onChange(of: grokDelay) { _, v in GrokBotSettings.delay = v }
+                            Text("Movement").frame(width: 150, alignment: .leading)
+                            Picker("", selection: $grokMovement) { ForEach(GrokBotMovement.allCases) { Text($0.title).tag($0) } }
+                                .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                                .onChange(of: grokMovement) { _, v in GrokBotSettings.movement = v }
+                        }
+                        if grokMovement != .stagnant {
+                            GridRow {
+                                Text("Pause delay").frame(width: 150, alignment: .leading)
+                                Picker("", selection: $grokDelay) { ForEach(GrokBotSettings.delayChoices, id: \.0) { Text($0.1).tag($0.0) } }
+                                    .labelsHidden().frame(width: 120)
+                                    .onChange(of: grokDelay) { _, v in GrokBotSettings.delay = v }
+                            }
                         }
                         GridRow {
                             Text("Point and Chat")
@@ -371,7 +380,8 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text("The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
+                Text(grokMovementHelp)
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {
@@ -521,7 +531,7 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
-        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; refreshGrokShortcut() }
+        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; refreshGrokShortcut() }
     }
 
     private var trackpadSummary: String {
@@ -539,7 +549,18 @@ struct SettingsView: View {
     }
 
     private var grokSummary: String {
-        grokOn ? "\(GrokBotSettings.delayChoices.first { $0.0 == grokDelay }?.1 ?? "0.5 s") · \(grokShortcut.display)" : "Off"
+        grokOn ? "\(grokMovement.title) · \(grokShortcut.display)" : "Off"
+    }
+
+    private var grokMovementHelp: String {
+        switch grokMovement {
+        case .following:
+            return "The button stays near the pointer and never takes focus. After a short pause it glides beside the cursor. Drag it to park it until the next move. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+        case .halfway:
+            return "The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Drag it to park it on that half. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+        case .stagnant:
+            return "The button stays where you leave it and never takes focus. Drag it to move it; the spot is remembered. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+        }
     }
 
     private var grokSourceLabel: String {

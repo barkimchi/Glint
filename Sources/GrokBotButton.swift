@@ -11,6 +11,7 @@ enum GrokBotSettings {
 
     static let defaultEnabled = true
     static let defaultDelay = 0.5
+    static let defaultMovement = GrokBotMovement.following
 
     /// On by default. Turning it off in Settings or the menu bar stays off across launches.
     static var enabled: Bool {
@@ -26,6 +27,27 @@ enum GrokBotSettings {
             return delayChoices.contains(where: { $0.0 == v }) ? v : defaultDelay
         }
         set { d.set(newValue, forKey: "grok.delay") }
+    }
+
+    static var movement: GrokBotMovement {
+        get { GrokBotMovement(rawValue: d.string(forKey: "grok.movement") ?? "") ?? defaultMovement }
+        set { d.set(newValue.rawValue, forKey: "grok.movement"); GrokBotButton.movementChanged() }
+    }
+
+    static var pinnedOrigin: NSPoint? {
+        get {
+            guard d.object(forKey: "grok.pinnedX") != nil, d.object(forKey: "grok.pinnedY") != nil else { return nil }
+            return NSPoint(x: d.double(forKey: "grok.pinnedX"), y: d.double(forKey: "grok.pinnedY"))
+        }
+        set {
+            if let p = newValue {
+                d.set(Double(p.x), forKey: "grok.pinnedX")
+                d.set(Double(p.y), forKey: "grok.pinnedY")
+            } else {
+                d.removeObject(forKey: "grok.pinnedX")
+                d.removeObject(forKey: "grok.pinnedY")
+            }
+        }
     }
 
     static let defaultShortcut = Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), key: "Space")
@@ -227,6 +249,18 @@ struct GrokBotMachine: Equatable {
     }
 }
 
+enum GrokBotMovement: String, CaseIterable, Identifiable {
+    case following, halfway, stagnant
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .following: return "Following"
+        case .halfway: return "Halfway"
+        case .stagnant: return "Stagnant"
+        }
+    }
+}
+
 enum GrokBotHalf: String { case left, right }
 
 /// Where the globe last parked: display identity plus left/right half of that display.
@@ -244,11 +278,30 @@ enum GrokBotFollow {
         GrokBotAnchor(display: display, half: half(of: cursor, visible: visible))
     }
 
-    /// Same display and same half: stay parked. Crossing the midline or changing displays: glide.
-    static func shouldGlide(from recorded: GrokBotAnchor?, cursor: NSPoint, display: String, visible: NSRect) -> Bool {
-        guard let recorded else { return true }
-        let next = anchor(cursor: cursor, display: display, visible: visible)
-        return recorded != next
+    /// Following always glides after a pause. Halfway glides only after a midline or display
+    /// change. Stagnant never follows the pointer.
+    static func shouldGlide(mode: GrokBotMovement, from recorded: GrokBotAnchor?, cursor: NSPoint,
+                            display: String, visible: NSRect) -> Bool {
+        switch mode {
+        case .following: return true
+        case .stagnant: return false
+        case .halfway:
+            guard let recorded else { return true }
+            return recorded != anchor(cursor: cursor, display: display, visible: visible)
+        }
+    }
+
+    static func isDrag(from start: NSPoint, to end: NSPoint, threshold: CGFloat = 4) -> Bool {
+        hypot(end.x - start.x, end.y - start.y) > threshold
+    }
+
+    /// Keeps a pinned circle origin on a visible screen. Off-screen points snap onto `fallback`.
+    static func clampPinned(_ origin: NSPoint, size: CGFloat, screens: [NSRect], fallback: NSRect) -> NSPoint {
+        let circle = NSRect(origin: origin, size: NSSize(width: size, height: size))
+        if screens.contains(where: { $0.contains(circle) }) { return origin }
+        let host = screens.first(where: { $0.intersects(circle) }) ?? fallback
+        return NSPoint(x: min(max(origin.x, host.minX), host.maxX - size),
+                       y: min(max(origin.y, host.minY), host.maxY - size))
     }
 }
 
@@ -503,14 +556,57 @@ enum GrokBotButton {
         }
         guard let screen = screen(for: mouse) else { return }
         let display = displayID(screen)
-        if !GrokBotFollow.shouldGlide(from: parked, cursor: mouse, display: display, visible: screen.visibleFrame) {
-            // Same display and same half: stay parked, even after a pause.
+        if !GrokBotFollow.shouldGlide(mode: GrokBotSettings.movement, from: parked, cursor: mouse,
+                                      display: display, visible: screen.visibleFrame) {
+            // Following never takes this path. Halfway stays put on the same half; stagnant never follows.
             idleWork?.cancel(); idleWork = nil
             if machine.phase == .waiting { machine.idleReady() }
             return
         }
         machine.moved(onButton: false, towardButton: false)
         if machine.phase == .waiting { scheduleIdle() }
+    }
+
+    static func movementChanged() {
+        guard GrokBotSettings.enabled else { return }
+        idleWork?.cancel(); idleWork = nil
+        reveal(at: NSEvent.mouseLocation, fade: false)
+    }
+
+    static func drag(to mouse: NSPoint) {
+        guard let p = panel else { return }
+        idleWork?.cancel(); idleWork = nil
+        let circle = NSRect(x: mouse.x - size / 2, y: mouse.y - size / 2, width: size, height: size)
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let fallback = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let origin = GrokBotFollow.clampPinned(circle.origin, size: size, screens: screens, fallback: fallback)
+        p.setFrame(panelFrame(for: NSRect(origin: origin, size: NSSize(width: size, height: size))), display: true)
+    }
+
+    /// Drop the globe where the drag ended. Stagnant persists the spot; Halfway re-anchors
+    /// to the dropped display and half; Following stays until the next move and pause.
+    @discardableResult
+    static func finishDrag() -> Bool {
+        guard let circle = circleOnScreen() else { return false }
+        let center = NSPoint(x: circle.midX, y: circle.midY)
+        if let screen = screen(for: center) { rememberPark(cursor: center, screen: screen) }
+        if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
+        machine.idleReady()
+        Diag.log("grok: drag dropped mode=\(GrokBotSettings.movement.rawValue) half=\(parked?.half.rawValue ?? "-")")
+        return true
+    }
+
+    private static func stagnantCircle(near mouse: NSPoint) -> NSRect {
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let fallback = (screen(for: mouse) ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        if let saved = GrokBotSettings.pinnedOrigin {
+            let origin = GrokBotFollow.clampPinned(saved, size: size, screens: screens, fallback: fallback)
+            return NSRect(origin: origin, size: NSSize(width: size, height: size))
+        }
+        if let screen = screen(for: mouse) {
+            return circleFrame(cursor: mouse, visible: screen.visibleFrame)
+        }
+        return circleFrame(cursor: NSPoint(x: fallback.maxX - 40, y: fallback.minY + 40), visible: fallback)
     }
 
     private static func displayID(_ screen: NSScreen) -> String {
@@ -557,11 +653,14 @@ enum GrokBotButton {
         machine.idleReady()
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
-        let circle = circleFrame(cursor: mouse, visible: screen.visibleFrame)
+        let circle = GrokBotSettings.movement == .stagnant
+            ? stagnantCircle(near: mouse)
+            : circleFrame(cursor: mouse, visible: screen.visibleFrame)
         let f = panelFrame(for: circle)
         showDistance = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
         p.setFrame(f, display: true)
         rememberPark(cursor: mouse, screen: screen)
+        if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
         (p.contentView as? GrokBotButtonView)?.refreshTip()
         p.orderFrontRegardless()
         if fade {
@@ -581,8 +680,13 @@ enum GrokBotButton {
     private static func glide(at mouse: NSPoint) {
         guard GrokBotSettings.enabled, !glintBusy else { return }
         guard let screen = screen(for: mouse) else { return }
+        if GrokBotSettings.movement == .stagnant {
+            machine.idleReady()
+            return
+        }
         if machine.phase == .waiting,
-           !GrokBotFollow.shouldGlide(from: parked, cursor: mouse, display: displayID(screen), visible: screen.visibleFrame) {
+           !GrokBotFollow.shouldGlide(mode: GrokBotSettings.movement, from: parked, cursor: mouse,
+                                      display: displayID(screen), visible: screen.visibleFrame) {
             machine.idleReady()
             return
         }
@@ -693,6 +797,8 @@ private final class GrokBotPanel: NSPanel {
 private final class GrokBotButtonView: NSView {
     private var hovering = false
     private var pressed = false
+    private var dragged = false
+    private var dragStart = NSPoint.zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -785,15 +891,28 @@ private final class GrokBotButtonView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         pressed = true
+        dragged = false
+        dragStart = NSEvent.mouseLocation
         GrokBotButton.isClickingButton = true
         Diag.log("grok: mouseDown trusted=\(Access.trusted)")
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let now = NSEvent.mouseLocation
+        if GrokBotFollow.isDrag(from: dragStart, to: now) { dragged = true }
+        if dragged { GrokBotButton.drag(to: now) }
     }
 
     override func mouseUp(with event: NSEvent) {
         let inside = hitsCircle(convert(event.locationInWindow, from: nil))
         pressed = false
         GrokBotButton.isClickingButton = false
-        Diag.log("grok: mouseUp inside=\(inside) trusted=\(Access.trusted)")
+        Diag.log("grok: mouseUp inside=\(inside) dragged=\(dragged) trusted=\(Access.trusted)")
+        if dragged {
+            GrokBotButton.finishDrag()
+            dragged = false
+            return
+        }
         if inside { GrokBotButton.trigger() }
     }
 }
@@ -948,16 +1067,30 @@ enum GrokBotSelfTest {
         let leftLater = NSPoint(x: 400, y: 500)
         let rightCursor = NSPoint(x: 1000, y: 450)
         let parkedLeft = GrokBotFollow.anchor(cursor: leftCursor, display: "main", visible: visibleFollow)
-        let sameHalf = !GrokBotFollow.shouldGlide(from: parkedLeft, cursor: leftLater, display: "main", visible: visibleFollow)
+        let sameHalf = !GrokBotFollow.shouldGlide(mode: .halfway, from: parkedLeft, cursor: leftLater, display: "main", visible: visibleFollow)
         let leftCircle = GrokBotButton.circleFrame(cursor: leftCursor, visible: visibleFollow)
         let stayCircle = sameHalf ? leftCircle : GrokBotButton.circleFrame(cursor: leftLater, visible: visibleFollow)
         log("halfway same-half parked=\(sameHalf) stayed=\(stayCircle.equalTo(leftCircle)) half=\(parkedLeft.half.rawValue)")
-        let crossed = GrokBotFollow.shouldGlide(from: parkedLeft, cursor: rightCursor, display: "main", visible: visibleFollow)
+        let crossed = GrokBotFollow.shouldGlide(mode: .halfway, from: parkedLeft, cursor: rightCursor, display: "main", visible: visibleFollow)
         let rightCircle = GrokBotButton.circleFrame(cursor: rightCursor, visible: visibleFollow)
         let afterCross = GrokBotFollow.anchor(cursor: rightCursor, display: "main", visible: visibleFollow)
         log("halfway cross glide=\(crossed) moved=\(!rightCircle.equalTo(leftCircle)) half=\(afterCross.half.rawValue)")
-        let switched = GrokBotFollow.shouldGlide(from: parkedLeft, cursor: leftLater, display: "other", visible: visibleFollow)
+        let switched = GrokBotFollow.shouldGlide(mode: .halfway, from: parkedLeft, cursor: leftLater, display: "other", visible: visibleFollow)
         log("halfway display-switch glide=\(switched)")
+        let followingSame = GrokBotFollow.shouldGlide(mode: .following, from: parkedLeft, cursor: leftLater, display: "main", visible: visibleFollow)
+        log("following same-half glide=\(followingSame)")
+        let stagnantMove = GrokBotFollow.shouldGlide(mode: .stagnant, from: parkedLeft, cursor: rightCursor, display: "other", visible: visibleFollow)
+        log("stagnant ignores move=\(!stagnantMove)")
+        log("drag click=\(!GrokBotFollow.isDrag(from: .zero, to: NSPoint(x: 3, y: 0))) drag=\(GrokBotFollow.isDrag(from: .zero, to: NSPoint(x: 5, y: 0)))")
+        let screens = [visibleFollow]
+        let clamped = GrokBotFollow.clampPinned(NSPoint(x: 2000, y: -40), size: GrokBotButton.size, screens: screens, fallback: visibleFollow)
+        let clampedCircle = NSRect(origin: clamped, size: NSSize(width: GrokBotButton.size, height: GrokBotButton.size))
+        log("stagnant clamp inside=\(visibleFollow.contains(clampedCircle))")
+        // Halfway drag: drop on the right half, re-anchor there, and do not treat the drag as a click.
+        let drop = NSPoint(x: 1100, y: 400)
+        let dropAnchor = GrokBotFollow.anchor(cursor: drop, display: "main", visible: visibleFollow)
+        let dragNotClick = GrokBotFollow.isDrag(from: NSPoint(x: 200, y: 450), to: drop)
+        log("halfway drag reanchor half=\(dropAnchor.half.rawValue) updated=\(dropAnchor.half == .right && dropAnchor != parkedLeft) shortcut=\(!dragNotClick)")
         NSApp.terminate(nil)
     }
 }
