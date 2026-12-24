@@ -328,8 +328,8 @@ enum GrokBotFollow {
     }
 
     /// Idle blinks run only while the globe is on screen and the user is not busy with it.
-    static func shouldScheduleBlink(visible: Bool, busy: Bool, dragging: Bool, clicking: Bool) -> Bool {
-        visible && !busy && !dragging && !clicking
+    static func shouldScheduleBlink(visible: Bool, busy: Bool, dragging: Bool, clicking: Bool, menuOpen: Bool = false) -> Bool {
+        visible && !busy && !dragging && !clicking && !menuOpen
     }
 
     /// Keeps a pinned circle origin on a visible screen. Off-screen points snap onto `fallback`.
@@ -368,8 +368,114 @@ enum GrokBotButton {
     static var isClickingButton = false
     /// True while the globe is being dragged, so idle blinks pause until the drop.
     static var isDraggingButton = false
+    /// True while the globe's right-click menu is tracking, so follow/hide stay paused.
+    static var isMenuOpen = false
+    /// Movement picked from the menu applies after the menu closes, so the globe stays put.
+    private static var applyMovementAfterMenu = false
 
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
+
+    /// Native right-click menu for the globe. Built fresh so checkmarks and the shortcut stay live.
+    static func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = GrokBotContextMenu.shared
+        let actions = GrokBotContextMenu.shared
+
+        let point = NSMenuItem(title: "Point and Chat...", action: #selector(GrokBotContextMenu.pointAndChat), keyEquivalent: "")
+        point.target = actions
+        applyMenuShortcut(point, GrokBotSettings.shortcut)
+        menu.addItem(point)
+
+        menu.addItem(.separator())
+
+        let movement = NSMenuItem(title: "Movement", action: nil, keyEquivalent: "")
+        let movementMenu = NSMenu()
+        for mode in GrokBotMovement.allCases {
+            let it = NSMenuItem(title: mode.title, action: #selector(GrokBotContextMenu.setMovement(_:)), keyEquivalent: "")
+            it.target = actions
+            it.representedObject = mode.rawValue
+            it.state = GrokBotSettings.movement == mode ? .on : .off
+            movementMenu.addItem(it)
+        }
+        movement.submenu = movementMenu
+        menu.addItem(movement)
+
+        let delay = NSMenuItem(title: "Follow Delay", action: nil, keyEquivalent: "")
+        let delayMenu = NSMenu()
+        for (value, label) in GrokBotSettings.delayChoices {
+            let it = NSMenuItem(title: label, action: #selector(GrokBotContextMenu.setDelay(_:)), keyEquivalent: "")
+            it.target = actions
+            it.representedObject = value
+            it.state = GrokBotSettings.delay == value ? .on : .off
+            delayMenu.addItem(it)
+        }
+        delay.submenu = delayMenu
+        menu.addItem(delay)
+
+        menu.addItem(.separator())
+
+        let open = NSMenuItem(title: "Open Grok Bot", action: #selector(GrokBotContextMenu.openGrokBot), keyEquivalent: "")
+        open.target = actions
+        menu.addItem(open)
+
+        let settings = NSMenuItem(title: "Settings...", action: #selector(GrokBotContextMenu.openSettings), keyEquivalent: ",")
+        settings.keyEquivalentModifierMask = .command
+        settings.target = actions
+        menu.addItem(settings)
+
+        let hide = NSMenuItem(title: "Hide from Desktop", action: #selector(GrokBotContextMenu.hideFromDesktop), keyEquivalent: "")
+        hide.target = actions
+        menu.addItem(hide)
+
+        menu.addItem(.separator())
+
+        let quit = NSMenuItem(title: "Quit Glint", action: #selector(GrokBotContextMenu.quit), keyEquivalent: "")
+        quit.target = actions
+        menu.addItem(quit)
+        return menu
+    }
+
+    /// Puts the live Point and Chat shortcut on the menu item as a native key-equivalent badge.
+    static func applyMenuShortcut(_ item: NSMenuItem, _ shortcut: Shortcut) {
+        if shortcut.key == "Space" {
+            item.keyEquivalent = " "
+        } else if shortcut.key.count == 1 {
+            item.keyEquivalent = shortcut.key.lowercased()
+        } else {
+            item.keyEquivalent = ""
+        }
+        item.keyEquivalentModifierMask = shortcut.menuMask
+    }
+
+    /// Reconstructs the shortcut badge shown on the Point and Chat menu item.
+    static func menuShortcutBadge(_ item: NSMenuItem) -> String {
+        var s = ""
+        let m = item.keyEquivalentModifierMask
+        if m.contains(.control) { s += "⌃" }
+        if m.contains(.option) { s += "⌥" }
+        if m.contains(.shift) { s += "⇧" }
+        if m.contains(.command) { s += "⌘" }
+        let key = item.keyEquivalent == " " ? "Space" : item.keyEquivalent.uppercased()
+        return s + key
+    }
+
+    static func menuOpened() {
+        isMenuOpen = true
+        cancelBlink()
+        idleWork?.cancel(); idleWork = nil
+    }
+
+    static func menuClosed() {
+        isMenuOpen = false
+        lastMouse = NSEvent.mouseLocation
+        lastMove = Date()
+        if applyMovementAfterMenu {
+            applyMovementAfterMenu = false
+            movementChanged()
+        }
+        scheduleBlink()
+    }
 
     static func restore() { apply() }
 
@@ -404,6 +510,8 @@ enum GrokBotButton {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
         parked = nil
+        isMenuOpen = false
+        applyMovementAfterMenu = false
         machine.disable()
         hide(animated: false)
         panel?.orderOut(nil)
@@ -573,7 +681,8 @@ enum GrokBotButton {
             handleMove(mouse)
         }
         // A click on the button holds the mouse button down; never hide or treat that as busy.
-        if isClickingButton || pointerOnButton(mouse) { return }
+        // The context menu also keeps the globe still until it closes.
+        if isClickingButton || isMenuOpen || pointerOnButton(mouse) { return }
         if glintBusy {
             if !glintHolding {
                 glintHolding = true
@@ -591,7 +700,7 @@ enum GrokBotButton {
     }
 
     private static func handleMove(_ mouse: NSPoint) {
-        if isClickingButton || pointerOnButton(mouse) { return }
+        if isClickingButton || isMenuOpen || pointerOnButton(mouse) { return }
         if glintBusy {
             machine.busy()
             hide(animated: true)
@@ -621,6 +730,10 @@ enum GrokBotButton {
     static func movementChanged() {
         guard GrokBotSettings.enabled else { return }
         idleWork?.cancel(); idleWork = nil
+        if isMenuOpen {
+            applyMovementAfterMenu = true
+            return
+        }
         reveal(at: NSEvent.mouseLocation, fade: false)
     }
 
@@ -682,7 +795,7 @@ enum GrokBotButton {
         let delay = GrokBotSettings.delay
         let work = DispatchWorkItem {
             MainActor.assumeIsolated {
-                guard GrokBotSettings.enabled, machine.phase == .waiting, !glintBusy else { return }
+                guard GrokBotSettings.enabled, machine.phase == .waiting, !glintBusy, !isMenuOpen else { return }
                 glide(at: NSEvent.mouseLocation)
             }
         }
@@ -740,7 +853,7 @@ enum GrokBotButton {
 
     /// After a pause, glide from the current frame to the new target beside the cursor.
     private static func glide(at mouse: NSPoint) {
-        guard GrokBotSettings.enabled, !glintBusy else { return }
+        guard GrokBotSettings.enabled, !glintBusy, !isMenuOpen else { return }
         guard let screen = screen(for: mouse) else { return }
         if GrokBotSettings.movement == .stagnant {
             machine.idleReady()
@@ -782,13 +895,15 @@ enum GrokBotButton {
     private static func scheduleBlink() {
         cancelBlink()
         guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
-                                                dragging: isDraggingButton, clicking: isClickingButton) else { return }
+                                                dragging: isDraggingButton, clicking: isClickingButton,
+                                                menuOpen: isMenuOpen) else { return }
         let delay = GrokBotFollow.blinkInterval(unit: Double.random(in: 0...1))
         let work = DispatchWorkItem {
             MainActor.assumeIsolated {
                 blinkWork = nil
                 guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
-                                                        dragging: isDraggingButton, clicking: isClickingButton) else { return }
+                                                        dragging: isDraggingButton, clicking: isClickingButton,
+                                                        menuOpen: isMenuOpen) else { return }
                 playIdleBlink()
             }
         }
@@ -806,7 +921,8 @@ enum GrokBotButton {
             DispatchQueue.main.asyncAfter(deadline: .now() + duration + GrokBotFollow.doubleBlinkGap) {
                 MainActor.assumeIsolated {
                     guard GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
-                                                            dragging: isDraggingButton, clicking: isClickingButton) else { return }
+                                                            dragging: isDraggingButton, clicking: isClickingButton,
+                                                            menuOpen: isMenuOpen) else { return }
                     (panel?.contentView as? GrokBotButtonView)?.blink(duration: duration)
                 }
             }
@@ -817,7 +933,7 @@ enum GrokBotButton {
     }
 
     private static func hide(animated: Bool) {
-        if isClickingButton { return }
+        if isClickingButton || isMenuOpen { return }
         cancelBlink()
         guard let p = panel, p.isVisible else { return }
         if animated {
@@ -893,6 +1009,48 @@ enum GrokBotButton {
         if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: move) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { e in move(e); return e }) { monitors.append(l) }
     }
+}
+
+/// Actions and open/close tracking for the globe's right-click menu.
+@MainActor
+final class GrokBotContextMenu: NSObject, NSMenuDelegate {
+    static let shared = GrokBotContextMenu()
+    static let grokBotBundleID = "com.anysphere.sand"
+
+    func menuWillOpen(_ menu: NSMenu) { GrokBotButton.menuOpened() }
+    func menuDidClose(_ menu: NSMenu) { GrokBotButton.menuClosed() }
+
+    @objc func pointAndChat() { GrokBotButton.trigger() }
+
+    @objc func setMovement(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = GrokBotMovement(rawValue: raw) else { return }
+        GrokBotSettings.movement = mode
+    }
+
+    @objc func setDelay(_ sender: NSMenuItem) {
+        if let value = sender.representedObject as? Double {
+            GrokBotSettings.delay = value
+        } else if let value = sender.representedObject as? NSNumber {
+            GrokBotSettings.delay = value.doubleValue
+        }
+    }
+
+    @objc func openGrokBot() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.grokBotBundleID) else {
+            Toast.show("Grok Bot not found")
+            return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
+    @objc func openSettings() { SettingsWindow.show() }
+
+    @objc func hideFromDesktop() { GrokBotSettings.enabled = false }
+
+    @objc func quit() { NSApp.terminate(nil) }
 }
 
 private final class GrokBotPanel: NSPanel {
@@ -1052,6 +1210,20 @@ private final class GrokBotButtonView: NSView {
         }
         if inside { GrokBotButton.trigger() }
         else { GrokBotButton.resumeBlinkFromView() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        guard hitsCircle(p) else { return nil }
+        return GrokBotButton.makeContextMenu()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        // Open the menu only on the visible circle. Do not click, wink, or start a drag.
+        guard let menu = menu(for: event) else { return }
+        GrokBotButton.menuOpened()
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        GrokBotButton.menuClosed()
     }
 }
 
@@ -1248,7 +1420,54 @@ enum GrokBotSelfTest {
         let blinkPaused = !GrokBotFollow.shouldScheduleBlink(visible: true, busy: true, dragging: false, clicking: false)
             && !GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: true, clicking: false)
             && !GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: false, clicking: true)
+            && !GrokBotFollow.shouldScheduleBlink(visible: true, busy: false, dragging: false, clicking: false, menuOpen: true)
         log("blink open=\(blinkOpen == 0) closed=\(blinkClosed == 1) reopen=\(blinkReopen == 0) interval=\(blinkMin >= 3.5 && blinkMax <= 6.5 && blinkMid > blinkMin && blinkMid < blinkMax) idle=\(blinkIdle) hidden=\(blinkHidden) paused=\(blinkPaused) double=\(GrokBotFollow.shouldDoubleBlink(unit: 0.1) && !GrokBotFollow.shouldDoubleBlink(unit: 0.5)) duration=\(GrokBotFollow.idleBlinkDuration == 0.14 && GrokBotFollow.clickBlinkDuration == 0.15)")
+
+        let savedMenuMovement = UserDefaults.standard.string(forKey: "grok.movement")
+        let savedMenuDelay = UserDefaults.standard.object(forKey: "grok.delay")
+        UserDefaults.standard.set(GrokBotMovement.halfway.rawValue, forKey: "grok.movement")
+        UserDefaults.standard.set(1.0, forKey: "grok.delay")
+        let menu = GrokBotButton.makeContextMenu()
+        let items = menu.items
+        func title(_ i: Int) -> String { items.indices.contains(i) ? items[i].title : "<missing>" }
+        func isSep(_ i: Int) -> Bool { items.indices.contains(i) && items[i].isSeparatorItem }
+        let slotsOK = items.count == 10
+            && title(0) == "Point and Chat..."
+            && isSep(1)
+            && title(2) == "Movement" && items[2].submenu != nil
+            && title(3) == "Follow Delay" && items[3].submenu != nil
+            && isSep(4)
+            && title(5) == "Open Grok Bot"
+            && title(6) == "Settings..."
+            && title(7) == "Hide from Desktop"
+            && isSep(8)
+            && title(9) == "Quit Glint"
+        let movementItems = items.indices.contains(2) ? (items[2].submenu?.items ?? []) : []
+        let movementTitles = movementItems.map(\.title)
+        let movementOn = movementItems.filter { $0.state == .on }.map(\.title)
+        let movementOK = movementTitles == ["Following", "Halfway", "Stagnant"] && movementOn == ["Halfway"]
+        let delayItems = items.indices.contains(3) ? (items[3].submenu?.items ?? []) : []
+        let delayTitles = delayItems.map(\.title)
+        let delayOn = delayItems.filter { $0.state == .on }.map(\.title)
+        let delayOK = delayTitles == GrokBotSettings.delayChoices.map(\.1) && delayOn == ["1.0 s"]
+        let live = GrokBotSettings.shortcut
+        let point = items.first
+        let badge = point.map { GrokBotButton.menuShortcutBadge($0) } ?? ""
+        let shortcutOK = point?.title == "Point and Chat..." && badge == live.display
+        let settingsKeyOK = items.indices.contains(6)
+            && items[6].keyEquivalent == ","
+            && items[6].keyEquivalentModifierMask == .command
+        let menuOK = slotsOK && movementOK && delayOK && shortcutOK && settingsKeyOK
+        log("menu slots=\(items.count) titles=\(items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: "|")) slotsOK=\(slotsOK)")
+        log("menu movement=\(movementTitles.joined(separator: ",")) on=\(movementOn.joined(separator: ",")) ok=\(movementOK)")
+        log("menu delay=\(delayTitles.joined(separator: ",")) on=\(delayOn.joined(separator: ",")) ok=\(delayOK)")
+        log("menu shortcut live=\(live.display) badge=\(badge) ok=\(shortcutOK) settingsComma=\(settingsKeyOK)")
+        log("menu structure ok=\(menuOK)")
+        if let savedMenuMovement { UserDefaults.standard.set(savedMenuMovement, forKey: "grok.movement") }
+        else { UserDefaults.standard.removeObject(forKey: "grok.movement") }
+        if let savedMenuDelay { UserDefaults.standard.set(savedMenuDelay, forKey: "grok.delay") }
+        else { UserDefaults.standard.removeObject(forKey: "grok.delay") }
+
         NSApp.terminate(nil)
     }
 }
