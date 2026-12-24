@@ -145,6 +145,8 @@ struct GrokBotMachine: Equatable {
 @MainActor
 enum GrokBotButton {
     static let size: CGFloat = 57
+    static let pad: CGFloat = 16
+    static let panelSize: CGFloat = 89
     static let offset: CGFloat = 30
     static let halo: CGFloat = 12
     static let glideDuration: TimeInterval = 0.18
@@ -201,9 +203,9 @@ enum GrokBotButton {
         panel?.orderOut(nil)
     }
 
-    /// Places the button ~30 pt below-right of the cursor, flipping and clamping so it stays
-    /// inside `visible` and never covers the pointer.
-    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
+    /// Places the visible 57 pt circle ~30 pt below-right of the cursor, flipping and clamping
+    /// so the circle stays inside `visible` and never covers the pointer.
+    static func circleFrame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
         let candidates = [
             NSPoint(x: cursor.x + offset, y: cursor.y - offset - size),             // below-right
             NSPoint(x: cursor.x - offset - size, y: cursor.y - offset - size),      // below-left
@@ -235,6 +237,20 @@ enum GrokBotButton {
             r = rect(o)
         }
         return r
+    }
+
+    /// 89×89 panel centered on the visible circle, with 16 pt of transparent padding for
+    /// hover scale and the custom drop shadow.
+    static func panelFrame(for circle: NSRect, pad: CGFloat = 16) -> NSRect {
+        circle.insetBy(dx: -pad, dy: -pad)
+    }
+
+    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
+        panelFrame(for: circleFrame(cursor: cursor, visible: visible, size: size, offset: offset))
+    }
+
+    static func hitsCircle(_ point: NSPoint, circle: NSRect) -> Bool {
+        hypot(point.x - circle.midX, point.y - circle.midY) <= circle.width / 2
     }
 
     /// Modifier `flagsChanged` events around the main key's down/up. Built separately so the
@@ -408,8 +424,9 @@ enum GrokBotButton {
         machine.idleReady()
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
-        let f = frame(cursor: mouse, visible: screen.visibleFrame)
-        showDistance = hypot(mouse.x - f.midX, mouse.y - f.midY)
+        let circle = circleFrame(cursor: mouse, visible: screen.visibleFrame)
+        let f = panelFrame(for: circle)
+        showDistance = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
         p.setFrame(f, display: true)
         (p.contentView as? GrokBotButtonView)?.refreshTip()
         p.orderFrontRegardless()
@@ -433,8 +450,9 @@ enum GrokBotButton {
         guard machine.phase == .shown else { return }
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
-        let f = frame(cursor: mouse, visible: screen.visibleFrame)
-        showDistance = hypot(mouse.x - f.midX, mouse.y - f.midY)
+        let circle = circleFrame(cursor: mouse, visible: screen.visibleFrame)
+        let f = panelFrame(for: circle)
+        showDistance = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
         (p.contentView as? GrokBotButtonView)?.refreshTip()
         if !p.isVisible || p.alphaValue < 0.05 {
             reveal(at: mouse, fade: true)
@@ -466,14 +484,19 @@ enum GrokBotButton {
         }
     }
 
+    private static func circleOnScreen() -> NSRect? {
+        guard let p = panel, p.isVisible else { return nil }
+        return p.frame.insetBy(dx: pad, dy: pad)
+    }
+
     private static func pointerOnButton(_ mouse: NSPoint) -> Bool {
-        guard let p = panel, p.isVisible, machine.staysVisible else { return false }
-        return NSMouseInRect(mouse, p.frame.insetBy(dx: -halo, dy: -halo), false)
+        guard machine.staysVisible, let circle = circleOnScreen() else { return false }
+        return hitsCircle(mouse, circle: circle)
     }
 
     private static func pointerTowardButton(_ mouse: NSPoint) -> Bool {
-        guard let p = panel, p.isVisible, machine.staysVisible else { return false }
-        let d = hypot(mouse.x - p.frame.midX, mouse.y - p.frame.midY)
+        guard machine.staysVisible, let circle = circleOnScreen() else { return false }
+        let d = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
         return d <= showDistance + 8
     }
 
@@ -493,16 +516,16 @@ enum GrokBotButton {
 
     private static func ensurePanel() {
         if panel != nil { return }
-        let p = GrokBotPanel(contentRect: NSRect(x: 0, y: 0, width: size, height: size),
+        let p = GrokBotPanel(contentRect: NSRect(x: 0, y: 0, width: panelSize, height: panelSize),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        p.hasShadow = false
         p.level = .statusBar
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        p.contentView = GrokBotButtonView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        p.contentView = GrokBotButtonView(frame: NSRect(x: 0, y: 0, width: panelSize, height: panelSize))
         p.alphaValue = 0
         panel = p
     }
@@ -544,9 +567,21 @@ private final class GrokBotButtonView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        hitsCircle(convert(point, from: superview)) ? self : nil
+    }
+
+    private var circleRect: NSRect {
+        bounds.insetBy(dx: GrokBotButton.pad, dy: GrokBotButton.pad)
+    }
+
+    private func hitsCircle(_ p: NSPoint) -> Bool {
+        GrokBotButton.hitsCircle(p, circle: circleRect)
+    }
+
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: circleRect, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
     }
 
     func refreshTip() {
@@ -554,13 +589,38 @@ private final class GrokBotButtonView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let inset: CGFloat = hovering ? 0.5 : 1
-        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
-        (hovering ? NSColor(white: 0.96, alpha: 1) : NSColor.white).setFill()
-        circle.fill()
-        NSColor.black.withAlphaComponent(hovering ? 0.14 : 0.08).setStroke()
-        circle.lineWidth = 1
-        circle.stroke()
+        var circle = circleRect
+        if hovering {
+            let grow = circle.width * 0.06
+            circle = circle.insetBy(dx: -grow / 2, dy: -grow / 2)
+        }
+        let path = NSBezierPath(ovalIn: circle)
+
+        // Soft drop shadow, drawn inside the padded view so it never clips.
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+        shadow.shadowBlurRadius = 10
+        shadow.shadowOffset = NSSize(width: 0, height: -3)
+        shadow.set()
+        NSColor.black.withAlphaComponent(0.18).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        let pearl = NSColor(srgbRed: 0xEE / 255, green: 0xF0 / 255, blue: 0xF4 / 255, alpha: 1)
+        let shade = NSColor(srgbRed: 0xD4 / 255, green: 0xD8 / 255, blue: 0xE0 / 255, alpha: 1)
+        if let gradient = NSGradient(colorsAndLocations: (.white, 0), (pearl, 0.55), (shade, 1)) {
+            gradient.draw(in: path, relativeCenterPosition: NSPoint(x: -0.42, y: 0.42))
+        }
+        // Specular highlight near the top-left.
+        let spec = NSRect(x: circle.minX + circle.width * 0.16, y: circle.minY + circle.height * 0.56,
+                          width: circle.width * 0.38, height: circle.height * 0.26)
+        if let shine = NSGradient(colors: [NSColor.white.withAlphaComponent(0.95), NSColor.white.withAlphaComponent(0)]) {
+            shine.draw(in: NSBezierPath(ovalIn: spec), relativeCenterPosition: .zero)
+        }
+        NSGraphicsContext.restoreGraphicsState()
 
         NSColor.black.setFill()
         let pillW: CGFloat = 6.6, pillH: CGFloat = 21.75, gap: CGFloat = 6.3
@@ -574,20 +634,12 @@ private final class GrokBotButtonView: NSView {
     override func mouseEntered(with event: NSEvent) {
         hovering = true
         needsDisplay = true
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.12
-            layer?.setAffineTransform(CGAffineTransform(scaleX: 1.06, y: 1.06))
-        }
     }
 
     override func mouseExited(with event: NSEvent) {
         hovering = false
         pressed = false
         needsDisplay = true
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.12
-            layer?.setAffineTransform(.identity)
-        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -597,7 +649,7 @@ private final class GrokBotButtonView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        let inside = hitsCircle(convert(event.locationInWindow, from: nil))
         pressed = false
         GrokBotButton.isClickingButton = false
         Diag.log("grok: mouseUp inside=\(inside) trusted=\(Access.trusted)")
@@ -614,7 +666,7 @@ enum GrokBotSelfTest {
         let log = { (s: String) in ScrollTest.log("grok-button-selftest " + s) }
         let s = GrokBotSettings.defaultShortcut
         log("default shortcut=\(s.display) keyCode=\(s.keyCode) option=\(s.modifiers & UInt32(optionKey) != 0) shift=\(s.modifiers & UInt32(shiftKey) != 0) cmd=\(s.modifiers & UInt32(cmdKey) != 0) ctrl=\(s.modifiers & UInt32(controlKey) != 0)")
-        log("defaults enabled=\(GrokBotSettings.defaultEnabled) delay=\(GrokBotSettings.defaultDelay) size=\(Int(GrokBotButton.size)) choices=\(GrokBotSettings.delayChoices.map { $0.1 }.joined(separator: ","))")
+        log("defaults enabled=\(GrokBotSettings.defaultEnabled) delay=\(GrokBotSettings.defaultDelay) size=\(Int(GrokBotButton.size)) panel=\(Int(GrokBotButton.panelSize)) choices=\(GrokBotSettings.delayChoices.map { $0.1 }.joined(separator: ","))")
         let savedEnabled = UserDefaults.standard.object(forKey: "grok.enabled")
         let savedDelay = UserDefaults.standard.object(forKey: "grok.delay")
         UserDefaults.standard.removeObject(forKey: "grok.enabled")
@@ -660,15 +712,22 @@ enum GrokBotSelfTest {
         let size = GrokBotButton.size
         let offset = GrokBotButton.offset
         func check(_ name: String, _ cursor: NSPoint) {
-            let f = GrokBotButton.frame(cursor: cursor, visible: visible)
-            let inside = visible.contains(f)
-            let covers = f.insetBy(dx: -1, dy: -1).contains(cursor)
-            log("place \(name) cursor=\(Int(cursor.x)),\(Int(cursor.y)) frame=\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)) inside=\(inside) coversPointer=\(covers)")
+            let circle = GrokBotButton.circleFrame(cursor: cursor, visible: visible)
+            let panel = GrokBotButton.panelFrame(for: circle)
+            let inside = visible.contains(circle)
+            let covers = circle.insetBy(dx: -1, dy: -1).contains(cursor)
+            let padded = panel.width == GrokBotButton.panelSize && panel.height == GrokBotButton.panelSize
+                && abs(panel.midX - circle.midX) < 0.1 && abs(panel.midY - circle.midY) < 0.1
+            log("place \(name) cursor=\(Int(cursor.x)),\(Int(cursor.y)) circle=\(Int(circle.minX)),\(Int(circle.minY)) \(Int(circle.width))x\(Int(circle.height)) panel=\(Int(panel.width))x\(Int(panel.height)) inside=\(inside) coversPointer=\(covers) padded=\(padded)")
         }
         let mid = NSPoint(x: 720, y: 450)
-        let midFrame = GrokBotButton.frame(cursor: mid, visible: visible)
+        let midCircle = GrokBotButton.circleFrame(cursor: mid, visible: visible)
+        let midPanel = GrokBotButton.panelFrame(for: midCircle)
         let expect = NSRect(x: mid.x + offset, y: mid.y - offset - size, width: size, height: size)
-        log("place center preferred dx=\(Int(midFrame.minX - mid.x)) dyTop=\(Int(mid.y - midFrame.maxY)) size=\(Int(midFrame.width)) match=\(midFrame.equalTo(expect))")
+        log("place center preferred dx=\(Int(midCircle.minX - mid.x)) dyTop=\(Int(mid.y - midCircle.maxY)) size=\(Int(midCircle.width)) panel=\(Int(midPanel.width))x\(Int(midPanel.height)) match=\(midCircle.equalTo(expect))")
+        let hitCenter = GrokBotButton.hitsCircle(NSPoint(x: midCircle.midX, y: midCircle.midY), circle: midCircle)
+        let hitPad = GrokBotButton.hitsCircle(NSPoint(x: midPanel.minX + 2, y: midPanel.minY + 2), circle: midCircle)
+        log("hitTest center=\(hitCenter) paddingCorner=\(hitPad)")
         check("center", mid)
         check("left", NSPoint(x: 2, y: 450))
         check("right", NSPoint(x: 1438, y: 450))
