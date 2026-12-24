@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--ring-selftest") { RingSelfTest.run() }
         if let i = args.firstIndex(of: "--pile-test"), i + 1 < args.count { PileTest.run(URL(fileURLWithPath: args[i + 1])); return }
         if args.contains("--emoji-selftest") { EmojiSelfTest.run(); return }
+        if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
         if args.contains("--trackpad-selftest") { TrackpadControls.selfTest(); NSApp.terminate(nil); return }
         if args.contains("--tour-capture-test") { TourCaptureTest.run() }
         if let i = args.firstIndex(of: "--toptest"), i + 1 < args.count { TopPinTest.run(args[i + 1]) }
@@ -86,6 +87,7 @@ final class AppController: NSObject, NSMenuDelegate {
 
         registerHotkeys()
         EdgeWidget.restore()
+        GrokBotButton.restore()
         MiddleClick.start()
         TrackpadControls.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") }) { RingLayout.addNewActionsOnce() } // tests never touch the saved popup
@@ -180,6 +182,9 @@ final class AppController: NSObject, NSMenuDelegate {
         let edge = item("Edge Widget", nil, #selector(toggleEdgeWidget))
         edge.state = EdgeWidget.isVisible ? .on : .off
         menu.addItem(edge)
+        let grok = item("Grok Bot Button", nil, #selector(toggleGrokBotButton))
+        grok.state = GrokBotSettings.enabled ? .on : .off
+        menu.addItem(grok)
         let ring = item("Middle-Click Action Ring", nil, #selector(toggleRing))
         ring.state = MiddleClick.enabled ? .on : .off
         menu.addItem(ring)
@@ -238,6 +243,7 @@ final class AppController: NSObject, NSMenuDelegate {
     @objc func toggleRing() { MiddleClick.enabled.toggle() }
     @objc func fixAccess() { Access.explain() }
     @objc func toggleEdgeWidget() { EdgeWidget.enabled = !EdgeWidget.isVisible }
+    @objc func toggleGrokBotButton() { GrokBotSettings.enabled.toggle() }
     @objc func captureScrolling() { if ScrollSession.active == nil { select(.scroll) } }
     @objc func toggleRecording() { recorder != nil ? stopRecording() : select(.record) }
     @objc func openHistory() { HistoryWindow.show() }
@@ -419,6 +425,8 @@ final class AppController: NSObject, NSMenuDelegate {
         clickOverlay?.hide()
         clickOverlay = nil
     }
+
+    var isRecording: Bool { recorder != nil }
 }
 
 private final class BorderView: NSView {

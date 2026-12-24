@@ -741,6 +741,7 @@ struct EditorView: View {
 enum EditorWindow {
     static var lastModel: EditorModel? // for --demo
     private static var open: [NSWindow] = []
+    static var isOpen: Bool { open.contains { $0.isVisible } }
 
     static func open(_ url: URL) {
         guard let cg = Store.cgImage(url) else { return }

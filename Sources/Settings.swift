@@ -289,6 +289,11 @@ struct SettingsView: View {
     @State private var tpZone = TrackpadSettings.zone
     @State private var tpStatus = TrackpadControls.status
     @State private var appIcon = AppTarget.icon
+    @State private var grokOn = GrokBotSettings.enabled
+    @State private var grokDelay = GrokBotSettings.delay
+    @State private var grokShortcut = GrokBotSettings.shortcut
+    @State private var recordingGrok = false
+    @State private var grokMessage = "Click the shortcut, then press the keys Grok Bot uses for Point and Chat."
     @State private var open = Set(UserDefaults.standard.stringArray(forKey: "settings.openSections") ?? [])
 
     var body: some View {
@@ -326,6 +331,42 @@ struct SettingsView: View {
                     .pickerStyle(.segmented).labelsHidden().frame(width: 200)
                     .onChange(of: look) { _, v in GlintLook.current = v; EdgeWidget.reload() }
                 Text("Glass blurs what's behind the popup, the edge widget and the screenshot pile.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            section("grok", "Grok Bot", "pause.circle", grokSummary) {
+                Toggle("Show a floating button after the pointer pauses", isOn: $grokOn)
+                    .onChange(of: grokOn) { _, v in GrokBotSettings.enabled = v }
+                if grokOn {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                        GridRow {
+                            Text("Pause delay").frame(width: 150, alignment: .leading)
+                            Picker("", selection: $grokDelay) { ForEach(GrokBotSettings.delayChoices, id: \.0) { Text($0.1).tag($0.0) } }
+                                .labelsHidden().frame(width: 120)
+                                .onChange(of: grokDelay) { _, v in GrokBotSettings.delay = v }
+                        }
+                        GridRow {
+                            Text("Point and Chat")
+                            Button { startRecordingGrok() } label: {
+                                Text(recordingGrok ? "Press keys…" : grokShortcut.display)
+                                    .font(.system(.body, design: .rounded).monospacedDigit())
+                                    .frame(width: 120)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(recordingGrok ? .accentColor : nil)
+                        }
+                    }
+                    Text(grokMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Restore ⌥Space") {
+                            stopRecording()
+                            GrokBotSettings.shortcut = GrokBotSettings.defaultShortcut
+                            grokShortcut = GrokBotSettings.shortcut
+                            grokMessage = "Shortcut restored to ⌥Space."
+                        }
+                        Spacer()
+                    }
+                }
+                Text("The button sits just off the pointer and never takes focus. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {
@@ -475,6 +516,7 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
+        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokShortcut = GrokBotSettings.shortcut }
     }
 
     private var trackpadSummary: String {
@@ -489,6 +531,10 @@ struct SettingsView: View {
     private var recordingSummary: String {
         let on = [(highlightClicks, "Clicks"), (showKeys, "Keys"), (systemAudio, "Audio"), (microphone, "Mic")].filter(\.0).map(\.1)
         return on.isEmpty ? "Screen only" : on.joined(separator: ", ")
+    }
+
+    private var grokSummary: String {
+        grokOn ? "\(GrokBotSettings.delayChoices.first { $0.0 == grokDelay }?.1 ?? "1.5 s") · \(grokShortcut.display)" : "Off"
     }
 
     /// A card with a clickable header (icon, title, current state, chevron) that opens to its settings.
@@ -542,6 +588,29 @@ struct SettingsView: View {
         ActionRing.close()
     }
 
+    private func startRecordingGrok() {
+        stopRecording()
+        recordingGrok = true
+        grokMessage = "Press the shortcut Grok Bot uses for Point and Chat. Esc cancels."
+        AppController.shared.unregisterHotkeys()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            if e.keyCode == 53 { stopRecording(); grokMessage = "Cancelled."; return nil }
+            guard let s = GrokBotSettings.shortcut(from: e) else {
+                grokMessage = "Use at least one modifier (⌃ ⌥ ⇧ ⌘), or an F-key."
+                return nil
+            }
+            if let other = HotkeyAction.allCases.first(where: { HotkeySettings.shared.shortcut($0) == s }) {
+                grokMessage = "\(s.display) is already used by \(other.title)."
+                return nil
+            }
+            GrokBotSettings.shortcut = s
+            grokShortcut = s
+            grokMessage = "Point and Chat is now \(s.display)."
+            stopRecording()
+            return nil
+        }
+    }
+
     private func startRecording(_ a: HotkeyAction) {
         stopRecording()
         recording = a
@@ -582,5 +651,6 @@ struct SettingsView: View {
         if let m = monitor { NSEvent.removeMonitor(m) }
         monitor = nil
         if recording != nil { recording = nil; AppController.shared.registerHotkeys() }
+        if recordingGrok { recordingGrok = false; AppController.shared.registerHotkeys() }
     }
 }

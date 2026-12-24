@@ -77,6 +77,7 @@ enum Onboarding {
 
     private static var tourWindow: NSWindow?
     private static var newWindow: NSWindow?
+    static var isShowing: Bool { tourWindow?.isVisible == true || newWindow?.isVisible == true }
 
     static func showTour() {
         newWindow?.close()
