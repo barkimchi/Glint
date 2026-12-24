@@ -8,7 +8,7 @@ Needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 ./scripts/dev.sh
 ```
 
-That quits any running Glint, generates the Xcode project, builds Debug into `build/dev`, and opens `build/dev/Build/Products/Debug/Glint.app`. Pass `--no-open` to skip launching. Set `GLINT_SIGN_ID` to a certificate SHA-1 (or name) to override auto-selection. Otherwise the script picks the first non-revoked `Developer ID Application:` certificate in the keychain, then `Apple Development:`, then ad hoc `-`.
+That generates the Xcode project, builds Debug into `build/dev`, then quits any running Glint and opens `build/dev/Build/Products/Debug/Glint.app`. If the build fails, the Glint you had open keeps running. Pass `--no-open` to skip launching. Set `GLINT_SIGN_ID` to a certificate SHA-1 (or name) to override auto-selection. Otherwise the script picks the first non-revoked `Developer ID Application:` certificate in the keychain, then `Apple Development:`, then ad hoc `-`.
 
 A stable signing identity keeps macOS TCC from treating each rebuild as a new app, so Screen Recording and Accessibility grants survive. Preferring `Developer ID Application` matches installed release builds' TeamIdentifier so existing macOS Accessibility / Screen Recording TCC grants carry over without re-prompting. Ad hoc signatures change every rebuild, and macOS then asks for those permissions again.
 
@@ -31,7 +31,8 @@ Pass these to `Glint.app/Contents/MacOS/Glint`. Tests and demos log to `/tmp/gli
 | `--ring-selftest` | Long press, drag, remove, add and Done on the popup with synthetic mouse events (never touches your saved layout) |
 | `--pile-test <dir>` | Takes three made-up screenshots in a row, renders the stacked and fanned-out pile into `<dir>`, clicks it, and logs what a drag and Copy all carry (Copy all goes to a private pasteboard) |
 | `--emoji-selftest` | Checks the keystroke the Emoji Picker sends (without sending it), the default shortcuts, and the one-time popup migration that adds new actions |
-| `--grok-button-selftest` | Checks the Grok Bot button's defaults (on, 0.5 s, Following, 57 pt circle in an 89 pt panel), Electron accelerator parsing, ⌥Space chord (flagsChanged modifiers, device bits, without sending it), cursor-offset clamping, circle hit-testing, Following / Halfway / Stagnant movement, drag versus click, eye tracking, idle blink phase and 3.5–6.5 s interval, persistent follow, click / Glint-busy hiding, the 10-slot right-click menu (titles, separators, Movement and Follow Delay checkmarks, live Point and Chat shortcut), and the 3D globe (rest symmetry, yaw foreshortening, projected both-eyes blink, spring settle, squash clamp, idle breath bounds, padding fit) |
+| `--grok-button-selftest` | Shows the globe on screen for about 30 seconds and drives it with a made-up pointer: it must come back after a click and after a Glint capture in all three movement modes, in the right spot, and use under 1.5% CPU while still. Never sends the shortcut or touches your settings. Also checks the defaults (on only if Grok Bot is installed, 0.5 s, Following, 57 pt circle in an 89 pt panel), Electron accelerator parsing, ⌥Space chord (flagsChanged modifiers, device bits, without sending it), cursor-offset clamping, circle hit-testing, Following / Halfway / Stagnant movement, drag versus click, idle blink phase and 3.5–6.5 s interval, persistent follow, click / Glint-busy hiding, the 10-slot right-click menu (titles, separators, Movement and Follow Delay checkmarks, live Point and Chat shortcut), and the 3D globe (rest symmetry, eyes inside the globe at every angle, yaw foreshortening, projected both-eyes blink, spring settle, squash clamp, idle breath bounds, padding fit) |
+| `--grok-button-demo <dir>` | Renders the README walkthrough of the Grok Bot button into `<dir>` as PNG frames, offscreen, with the real drawing and motion code |
 | `--grok-button-trigger-test` | Posts the Grok Bot Point and Chat shortcut once through the session tap and logs each event's type, keyCode, and flags to `~/Library/Logs/Glint/glint.log` |
 | `--trackpad-selftest` | Feeds made-up touches through the trackpad edge gestures and logs what fired, plus whether a trackpad was found |
 | `--scrolltest x,y,w,h` | Runs a real auto-scrolling capture on a screen region |
@@ -54,6 +55,13 @@ docs/demo/record.sh
 ```
 
 Records the three walkthroughs from `--demo` on a stage window showing a made-up dashboard (`docs/demo/scene.png`), refuses any clip that is cut short or has a frame showing anything but the demo, and writes `docs/popup-edit.gif`, `docs/capture.gif` and `docs/annotate.gif`. Pass `"" popup` (or `capture`, `annotate`) to redo one. Keep hands off the Mac for the minute it runs.
+
+The Grok Bot GIF is rendered instead of recorded, so it needs no screen time:
+
+```bash
+Glint.app/Contents/MacOS/Glint --grok-button-demo /tmp/grok
+ffmpeg -y -framerate 20 -i /tmp/grok/%03d.png -c:v ffv1 /tmp/grok.mkv && docs/demo/to-gif.sh /tmp/grok.mkv docs/grok-bot.gif 640 20
+```
 
 ## Cutting a release
 

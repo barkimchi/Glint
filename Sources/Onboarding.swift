@@ -160,6 +160,11 @@ struct WhatsNew {
 
     /// Notes per version. Add an entry when a release has something worth showing; versions without one stay quiet.
     static let notes: [String: WhatsNew] = [
+        "0.2.9": WhatsNew(headline: "Grok Bot, one click away", features: [
+            Feature(title: "Grok Bot button", body: "If you have Grok Bot, a small globe now floats near your pointer. Click it to open Point and Chat with the shortcut you already use.", media: "sf:pause.circle.fill"),
+            Feature(title: "Put it where you like", body: "Drag it anywhere. Right-click it to choose whether it follows you, keeps to one half of the screen, or stays put.", media: "sf:hand.draw.fill"),
+            Feature(title: "Or hide it", body: "Right-click and pick Hide from Desktop. Bring it back from the menu bar or Settings > Grok Bot.", media: "sf:eye.slash.fill"),
+        ]),
         "0.2.8": WhatsNew(headline: "Three fingers open the popup", features: [
             Feature(title: "Three-finger click", body: "Press the trackpad down with three fingers to open the popup, like a middle click on a mouse. Turn it off in Settings > Trackpad.", media: "sf:hand.tap.fill"),
             Feature(title: "Windows open on top", body: "Annotate, Settings and History now open in front of the app you're in, on the screen with your pointer.", media: "sf:macwindow.on.rectangle"),

@@ -48,8 +48,6 @@ identity_label() {
   printf '%s\n' "$hash"
 }
 
-pkill -x Glint || true
-
 xcodegen
 
 IDENTITIES="$(security find-identity -v -p codesigning)"
@@ -88,6 +86,9 @@ else
     -derivedDataPath "$DD" CODE_SIGN_IDENTITY="$SIGN_ID" CODE_SIGN_STYLE=Manual build
 fi
 
+# Quit the running copy only once there is a new one to open, so a failed build leaves Glint running.
 if [ "$OPEN" -eq 1 ]; then
+  pkill -x -U "$(id -u)" Glint || true
+  for _ in {1..50}; do pgrep -x -U "$(id -u)" Glint >/dev/null || break; sleep 0.1; done
   open "$APP"
 fi
