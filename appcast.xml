@@ -249,5 +249,17 @@
                  length="2161799"
                  type="application/octet-stream" />
     </item>
+    <item>
+      <title>Glint 0.2.9</title>
+      <link>https://github.com/barkimchi/glint-app/releases/tag/v0.2.9</link>
+      <sparkle:version>19</sparkle:version>
+      <sparkle:shortVersionString>0.2.9</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/barkimchi/glint-app/releases/tag/v0.2.9</sparkle:releaseNotesLink>
+      <pubDate>Thu, 24 Dec 2026 23:34:51 +0000</pubDate>
+      <enclosure url="https://github.com/barkimchi/glint-app/releases/download/v0.2.9/Glint.zip"
+                 sparkle:edSignature="bmyIuJbfIJHWX29Ge1RRDp37UEULpjsSJtU2544slAGhVUvT9V0YiGOU8GubGauWI1hVDf0SVbcM4jGmiflRAg=="
+                 length="2270796"
+                 type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
