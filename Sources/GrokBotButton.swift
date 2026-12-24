@@ -227,6 +227,31 @@ struct GrokBotMachine: Equatable {
     }
 }
 
+enum GrokBotHalf: String { case left, right }
+
+/// Where the globe last parked: display identity plus left/right half of that display.
+struct GrokBotAnchor: Equatable {
+    var display: String
+    var half: GrokBotHalf
+}
+
+enum GrokBotFollow {
+    static func half(of cursor: NSPoint, visible: NSRect) -> GrokBotHalf {
+        cursor.x < visible.midX ? .left : .right
+    }
+
+    static func anchor(cursor: NSPoint, display: String, visible: NSRect) -> GrokBotAnchor {
+        GrokBotAnchor(display: display, half: half(of: cursor, visible: visible))
+    }
+
+    /// Same display and same half: stay parked. Crossing the midline or changing displays: glide.
+    static func shouldGlide(from recorded: GrokBotAnchor?, cursor: NSPoint, display: String, visible: NSRect) -> Bool {
+        guard let recorded else { return true }
+        let next = anchor(cursor: cursor, display: display, visible: visible)
+        return recorded != next
+    }
+}
+
 @MainActor
 enum GrokBotButton {
     static let size: CGFloat = 57
@@ -247,6 +272,7 @@ enum GrokBotButton {
     private static var lastMove = Date.distantPast
     private static var showDistance: CGFloat = 0
     private static var glintHolding = false
+    private static var parked: GrokBotAnchor?
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
     static var isClickingButton = false
 
@@ -283,6 +309,7 @@ enum GrokBotButton {
         tick?.invalidate(); tick = nil
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
+        parked = nil
         machine.disable()
         hide(animated: false)
         panel?.orderOut(nil)
@@ -453,7 +480,7 @@ enum GrokBotButton {
         } else if glintHolding {
             glintHolding = false
             machine.releaseBusy()
-            scheduleIdle()
+            reveal(at: mouse, fade: true)
         } else if machine.phase == .waiting, Date().timeIntervalSince(lastMove) >= GrokBotSettings.delay {
             glide(at: mouse)
         }
@@ -469,12 +496,30 @@ enum GrokBotButton {
         }
         let onButton = pointerOnButton(mouse)
         let toward = pointerTowardButton(mouse)
-        machine.moved(onButton: onButton, towardButton: toward)
-        if machine.phase == .shown {
+        if onButton || toward {
+            machine.moved(onButton: onButton, towardButton: toward)
             idleWork?.cancel(); idleWork = nil
             return
         }
+        guard let screen = screen(for: mouse) else { return }
+        let display = displayID(screen)
+        if !GrokBotFollow.shouldGlide(from: parked, cursor: mouse, display: display, visible: screen.visibleFrame) {
+            // Same display and same half: stay parked, even after a pause.
+            idleWork?.cancel(); idleWork = nil
+            if machine.phase == .waiting { machine.idleReady() }
+            return
+        }
+        machine.moved(onButton: false, towardButton: false)
         if machine.phase == .waiting { scheduleIdle() }
+    }
+
+    private static func displayID(_ screen: NSScreen) -> String {
+        let f = screen.frame
+        return "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))"
+    }
+
+    private static func rememberPark(cursor: NSPoint, screen: NSScreen) {
+        parked = GrokBotFollow.anchor(cursor: cursor, display: displayID(screen), visible: screen.visibleFrame)
     }
 
     private static func scheduleIdle() {
@@ -516,6 +561,7 @@ enum GrokBotButton {
         let f = panelFrame(for: circle)
         showDistance = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
         p.setFrame(f, display: true)
+        rememberPark(cursor: mouse, screen: screen)
         (p.contentView as? GrokBotButtonView)?.refreshTip()
         p.orderFrontRegardless()
         if fade {
@@ -534,10 +580,16 @@ enum GrokBotButton {
     /// After a pause, glide from the current frame to the new target beside the cursor.
     private static func glide(at mouse: NSPoint) {
         guard GrokBotSettings.enabled, !glintBusy else { return }
+        guard let screen = screen(for: mouse) else { return }
+        if machine.phase == .waiting,
+           !GrokBotFollow.shouldGlide(from: parked, cursor: mouse, display: displayID(screen), visible: screen.visibleFrame) {
+            machine.idleReady()
+            return
+        }
         machine.idleReady()
         guard machine.phase == .shown else { return }
         ensurePanel()
-        guard let p = panel, let screen = screen(for: mouse) else { return }
+        guard let p = panel else { return }
         let circle = circleFrame(cursor: mouse, visible: screen.visibleFrame)
         let f = panelFrame(for: circle)
         showDistance = hypot(mouse.x - circle.midX, mouse.y - circle.midY)
@@ -546,6 +598,7 @@ enum GrokBotButton {
             reveal(at: mouse, fade: true)
             return
         }
+        rememberPark(cursor: mouse, screen: screen)
         if p.frame.equalTo(f) { return }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = glideDuration
@@ -889,6 +942,22 @@ enum GrokBotSelfTest {
         m.click()
         m.reappear()
         log("state reappear after moment=\(m.phase.rawValue) visible=\(m.staysVisible)")
+
+        let visibleFollow = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let leftCursor = NSPoint(x: 200, y: 450)
+        let leftLater = NSPoint(x: 400, y: 500)
+        let rightCursor = NSPoint(x: 1000, y: 450)
+        let parkedLeft = GrokBotFollow.anchor(cursor: leftCursor, display: "main", visible: visibleFollow)
+        let sameHalf = !GrokBotFollow.shouldGlide(from: parkedLeft, cursor: leftLater, display: "main", visible: visibleFollow)
+        let leftCircle = GrokBotButton.circleFrame(cursor: leftCursor, visible: visibleFollow)
+        let stayCircle = sameHalf ? leftCircle : GrokBotButton.circleFrame(cursor: leftLater, visible: visibleFollow)
+        log("halfway same-half parked=\(sameHalf) stayed=\(stayCircle.equalTo(leftCircle)) half=\(parkedLeft.half.rawValue)")
+        let crossed = GrokBotFollow.shouldGlide(from: parkedLeft, cursor: rightCursor, display: "main", visible: visibleFollow)
+        let rightCircle = GrokBotButton.circleFrame(cursor: rightCursor, visible: visibleFollow)
+        let afterCross = GrokBotFollow.anchor(cursor: rightCursor, display: "main", visible: visibleFollow)
+        log("halfway cross glide=\(crossed) moved=\(!rightCircle.equalTo(leftCircle)) half=\(afterCross.half.rawValue)")
+        let switched = GrokBotFollow.shouldGlide(from: parkedLeft, cursor: leftLater, display: "other", visible: visibleFollow)
+        log("halfway display-switch glide=\(switched)")
         NSApp.terminate(nil)
     }
 }

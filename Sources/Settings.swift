@@ -371,7 +371,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text("The button stays near the pointer and never takes focus. After a short pause it glides to a new spot. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
+                Text("The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {
