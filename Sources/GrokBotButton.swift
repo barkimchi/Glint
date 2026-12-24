@@ -342,6 +342,186 @@ enum GrokBotFollow {
     }
 }
 
+/// Projected pill eye on the globe. `depth` is +1 at the front of the sphere.
+struct GrokBotEyePose: Equatable {
+    var mid: NSPoint
+    var width: CGFloat
+    var height: CGFloat
+    var depth: CGFloat
+
+    var rect: NSRect {
+        NSRect(x: mid.x - width / 2, y: mid.y - height / 2, width: width, height: height)
+    }
+}
+
+/// Damped spring used for yaw/pitch. `dt` is clamped so a pause cannot explode the integrator.
+struct GrokBotSpring: Equatable {
+    var value: CGFloat = 0
+    var velocity: CGFloat = 0
+
+    mutating func step(toward target: CGFloat, dt: CGFloat,
+                       stiffness: CGFloat = GrokBotGlobe.springStiffness,
+                       damping: CGFloat = GrokBotGlobe.springDamping) {
+        let h = GrokBotGlobe.clampDt(dt)
+        guard h > 0 else { return }
+        let goal = target.isFinite ? target : 0
+        let accel = (goal - value) * stiffness - velocity * damping
+        velocity += accel * h
+        value += velocity * h
+        if !value.isFinite || !velocity.isFinite {
+            value = goal
+            velocity = 0
+        }
+        let limit = GrokBotGlobe.maxLook
+        if value > limit {
+            value = limit
+            if velocity > 0 { velocity = 0 }
+        } else if value < -limit {
+            value = -limit
+            if velocity < 0 { velocity = 0 }
+        }
+    }
+
+    var isFinite: Bool { value.isFinite && velocity.isFinite }
+}
+
+/// 3D globe look, squash, and idle breath. Kept separate so `--grok-button-selftest` can check the math.
+enum GrokBotGlobe {
+    static let maxLook: CGFloat = 38 * .pi / 180
+    static let radius: CGFloat = 28.5
+    static let restEyeX: CGFloat = 6.45
+    static let restLon: CGFloat = asin(restEyeX / radius)
+    static let pillW: CGFloat = 6.6
+    static let pillH: CGFloat = 21.75
+    static let maxSquash: CGFloat = 0.06
+    static let breathPeriod: TimeInterval = 3.6
+    static let breathBob: CGFloat = 1.6
+    static let breathScale: CGFloat = 0.015
+    static let springStiffness: CGFloat = 210
+    static let springDamping: CGFloat = 22
+    static let maxDt: CGFloat = 1 / 20
+    static let lookDistance: CGFloat = 180
+    static let shadowExtent: CGFloat = 13
+
+    static func clampDt(_ dt: CGFloat) -> CGFloat {
+        guard dt.isFinite else { return 0 }
+        return min(max(dt, 0), maxDt)
+    }
+
+    /// Pointer direction mapped onto a capped yaw/pitch. Nearby motion stays small; far motion saturates.
+    static func lookAngles(from center: NSPoint, to pointer: NSPoint,
+                           maxAngle: CGFloat = maxLook) -> (yaw: CGFloat, pitch: CGFloat) {
+        let dx = pointer.x - center.x, dy = pointer.y - center.y
+        let dist = hypot(dx, dy)
+        guard dist > 0.5 else { return (0, 0) }
+        let mag = maxAngle * min(1, dist / lookDistance)
+        return (dx / dist * mag, dy / dist * mag)
+    }
+
+    static func projectEye(lon: CGFloat, lat: CGFloat, center: NSPoint,
+                           radius: CGFloat = radius) -> GrokBotEyePose {
+        let cl = cos(lat)
+        let x = sin(lon) * cl
+        let y = sin(lat)
+        let z = cos(lon) * cl
+        let persp = 1 + 0.10 * z
+        let foreshortenX = max(0.22, cos(lon))
+        let foreshortenY = max(0.22, cos(lat))
+        return GrokBotEyePose(
+            mid: NSPoint(x: center.x + radius * x * persp, y: center.y + radius * y * persp),
+            width: pillW * foreshortenX * persp,
+            height: pillH * foreshortenY * persp,
+            depth: z
+        )
+    }
+
+    /// Places both pills on the sphere after `(yaw, pitch)`. Blink squashes both eyes vertically in place.
+    static func projectEyes(yaw: CGFloat, pitch: CGFloat, center: NSPoint,
+                            blink: CGFloat = 0) -> (left: GrokBotEyePose, right: GrokBotEyePose) {
+        let yaw = min(max(yaw, -maxLook), maxLook)
+        let pitch = min(max(pitch, -maxLook), maxLook)
+        var left = projectEye(lon: -restLon + yaw, lat: pitch, center: center)
+        var right = projectEye(lon: restLon + yaw, lat: pitch, center: center)
+        if blink > 0 {
+            let b = min(max(blink, 0), 1)
+            squashBlink(&left, lat: pitch, amount: b)
+            squashBlink(&right, lat: pitch, amount: b)
+        }
+        return (left, right)
+    }
+
+    /// Vertical blink squash that keeps `cos(lat)` foreshortening and the eye's perspective scale.
+    private static func squashBlink(_ eye: inout GrokBotEyePose, lat: CGFloat, amount: CGFloat) {
+        let persp = 1 + 0.10 * eye.depth
+        let closedH = 2.4 * max(0.22, cos(lat)) * persp
+        eye.height = eye.height + (closedH - eye.height) * amount
+    }
+
+    static func eyeInsideCircle(_ eye: GrokBotEyePose, center: NSPoint, radius: CGFloat = radius) -> Bool {
+        let r = eye.rect
+        let corners = [
+            NSPoint(x: r.minX, y: r.minY), NSPoint(x: r.maxX, y: r.minY),
+            NSPoint(x: r.minX, y: r.maxY), NSPoint(x: r.maxX, y: r.maxY),
+        ]
+        return corners.allSatisfy { hypot($0.x - center.x, $0.y - center.y) <= radius + 0.35 }
+    }
+
+    /// Directional squash/stretch from look-spring speed and glide velocity. Hard-capped at `maxSquash`.
+    static func squash(yawVelocity: CGFloat, pitchVelocity: CGFloat,
+                       glideX: CGFloat = 0, glideY: CGFloat = 0) -> (x: CGFloat, y: CGFloat) {
+        let turn = hypot(yawVelocity, pitchVelocity)
+        let glide = hypot(glideX, glideY)
+        let turnAmt = min(maxSquash, turn * 0.014)
+        let glideAmt = min(maxSquash, glide * 0.00055)
+        let amt = min(maxSquash, max(turnAmt, glideAmt))
+        guard amt > 0.0001 else { return (1, 1) }
+        let dirX: CGFloat
+        let dirY: CGFloat
+        if glideAmt >= turnAmt {
+            dirX = glideX
+            dirY = glideY
+        } else {
+            dirX = yawVelocity
+            dirY = pitchVelocity
+        }
+        let mag = hypot(dirX, dirY)
+        let nx = mag > 0.0001 ? abs(dirX) / mag : 1
+        let ny = mag > 0.0001 ? abs(dirY) / mag : 0
+        let stretch = 1 + amt
+        let compress = 1 - amt * 0.7
+        let sx = compress + (stretch - compress) * nx
+        let sy = compress + (stretch - compress) * ny
+        return (clampDeform(sx), clampDeform(sy))
+    }
+
+    static func clampDeform(_ scale: CGFloat) -> CGFloat {
+        min(1 + maxSquash, max(1 - maxSquash, scale))
+    }
+
+    static func idleBreath(at time: TimeInterval) -> (bob: CGFloat, scale: CGFloat) {
+        let phase = CGFloat(sin(2 * Double.pi * time / breathPeriod))
+        return (breathBob * phase, 1 + breathScale * phase)
+    }
+
+    /// Shrinks hover, breath, squash, and bob together so the circle and drop shadow stay inside the pad.
+    static func fittedMotion(hover: Bool, breath: CGFloat, squashX: CGFloat, squashY: CGFloat, bob: CGFloat,
+                             pad: CGFloat = 16) -> (sx: CGFloat, sy: CGFloat, bob: CGFloat) {
+        let hoverScale: CGFloat = hover ? 1.06 : 1
+        var sx = hoverScale * breath * clampDeform(squashX)
+        var sy = hoverScale * breath * clampDeform(squashY)
+        var fittedBob = bob
+        let room = pad - shadowExtent - 0.4
+        let extra = radius * max(0, max(sx, sy) - 1) + abs(fittedBob)
+        if extra > room, extra > 0 {
+            let k = room / extra
+            sx = 1 + (sx - 1) * k
+            sy = 1 + (sy - 1) * k
+            fittedBob *= k
+        }
+        return (sx, sy, fittedBob)
+    }
+}
+
 @MainActor
 enum GrokBotButton {
     static let size: CGFloat = 57
@@ -514,6 +694,7 @@ enum GrokBotButton {
         applyMovementAfterMenu = false
         machine.disable()
         hide(animated: false)
+        (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
         panel?.orderOut(nil)
     }
 
@@ -671,8 +852,12 @@ enum GrokBotButton {
     private static func pulse() {
         guard GrokBotSettings.enabled else { return }
         let mouse = NSEvent.mouseLocation
-        if let circle = circleOnScreen() {
-            (panel?.contentView as? GrokBotButtonView)?.look(at: mouse, center: NSPoint(x: circle.midX, y: circle.midY))
+        if isVisible, let circle = circleOnScreen() {
+            let view = panel?.contentView as? GrokBotButtonView
+            view?.startAnimating()
+            view?.look(at: mouse, center: NSPoint(x: circle.midX, y: circle.midY))
+        } else {
+            (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
         }
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
         if moved {
@@ -834,6 +1019,7 @@ enum GrokBotButton {
         rememberPark(cursor: mouse, screen: screen)
         if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
         (p.contentView as? GrokBotButtonView)?.refreshTip()
+        (p.contentView as? GrokBotButtonView)?.startAnimating()
         p.orderFrontRegardless()
         machine.enable()
         if fade {
@@ -879,6 +1065,7 @@ enum GrokBotButton {
         }
         rememberPark(cursor: mouse, screen: screen)
         if p.frame.equalTo(f) { return }
+        (p.contentView as? GrokBotButtonView)?.beginGlide(dx: f.midX - p.frame.midX, dy: f.midY - p.frame.midY)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = glideDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -942,10 +1129,14 @@ enum GrokBotButton {
                 p.animator().alphaValue = 0
             }, completionHandler: {
                 MainActor.assumeIsolated {
-                    if !GrokBotButton.machine.staysVisible { p.orderOut(nil) }
+                    if !GrokBotButton.machine.staysVisible {
+                        (p.contentView as? GrokBotButtonView)?.stopAnimating()
+                        p.orderOut(nil)
+                    }
                 }
             })
         } else {
+            (p.contentView as? GrokBotButtonView)?.stopAnimating()
             p.alphaValue = 0
             p.orderOut(nil)
         }
@@ -1063,9 +1254,20 @@ private final class GrokBotButtonView: NSView {
     private var pressed = false
     private var dragged = false
     private var dragStart = NSPoint.zero
-    private var eyeOffset = NSPoint.zero
+    private var yaw = GrokBotSpring()
+    private var pitch = GrokBotSpring()
+    private var targetYaw: CGFloat = 0
+    private var targetPitch: CGFloat = 0
     private var blinkAmount: CGFloat = 0
     private var blinkGeneration = 0
+    private var glideX: CGFloat = 0
+    private var glideY: CGFloat = 0
+    private var glideUntil: CFTimeInterval = 0
+    private var animTimer: Timer?
+    private var lastTick: CFTimeInterval = 0
+    private var motionSX: CGFloat = 1
+    private var motionSY: CGFloat = 1
+    private var motionBob: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1090,7 +1292,11 @@ private final class GrokBotButtonView: NSView {
     }
 
     private func hitsCircle(_ p: NSPoint) -> Bool {
-        GrokBotButton.hitsCircle(p, circle: circleRect)
+        let cx = bounds.midX
+        let cy = bounds.midY + motionBob
+        let q = NSPoint(x: cx + (p.x - cx) / max(motionSX, 0.01),
+                        y: cy + (p.y - cy) / max(motionSY, 0.01))
+        return GrokBotButton.hitsCircle(q, circle: circleRect)
     }
 
     override func updateTrackingAreas() {
@@ -1102,13 +1308,73 @@ private final class GrokBotButtonView: NSView {
         toolTip = "Point and Chat  \(GrokBotSettings.shortcut.display)"
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        var circle = circleRect
-        if hovering {
-            let grow = circle.width * 0.06
-            circle = circle.insetBy(dx: -grow / 2, dy: -grow / 2)
+    func startAnimating() {
+        guard animTimer == nil else { return }
+        lastTick = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        animTimer = timer
+        needsDisplay = true
+    }
+
+    func stopAnimating() {
+        animTimer?.invalidate()
+        animTimer = nil
+        lastTick = 0
+        glideX = 0
+        glideY = 0
+        glideUntil = 0
+    }
+
+    func beginGlide(dx: CGFloat, dy: CGFloat) {
+        glideX = dx
+        glideY = dy
+        glideUntil = CACurrentMediaTime() + GrokBotButton.glideDuration
+        startAnimating()
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        let dt = GrokBotGlobe.clampDt(CGFloat(now - lastTick))
+        lastTick = now
+        yaw.step(toward: targetYaw, dt: dt)
+        pitch.step(toward: targetPitch, dt: dt)
+        if now >= glideUntil {
+            glideX *= 0.72
+            glideY *= 0.72
+            if hypot(glideX, glideY) < 0.4 {
+                glideX = 0
+                glideY = 0
+            }
+        }
+        refreshMotion(at: now)
+        needsDisplay = true
+    }
+
+    private func refreshMotion(at time: CFTimeInterval) {
+        let breath = GrokBotGlobe.idleBreath(at: time)
+        let squash = GrokBotGlobe.squash(yawVelocity: yaw.velocity, pitchVelocity: pitch.velocity,
+                                         glideX: glideX, glideY: glideY)
+        let fitted = GrokBotGlobe.fittedMotion(hover: hovering, breath: breath.scale,
+                                               squashX: squash.x, squashY: squash.y, bob: breath.bob)
+        motionSX = fitted.sx
+        motionSY = fitted.sy
+        motionBob = fitted.bob
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        refreshMotion(at: CACurrentMediaTime())
+        let circle = circleRect
         let path = NSBezierPath(ovalIn: circle)
+
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: bounds.midX, yBy: bounds.midY + motionBob)
+        transform.scaleX(by: motionSX, yBy: motionSY)
+        transform.translateX(by: -bounds.midX, yBy: -bounds.midY)
+        transform.concat()
 
         // Soft drop shadow, drawn inside the padded view so it never clips.
         NSGraphicsContext.saveGraphicsState()
@@ -1137,25 +1403,21 @@ private final class GrokBotButtonView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         NSColor.black.setFill()
-        let pillW: CGFloat = 6.6, pillH: CGFloat = 21.75, gap: CGFloat = 6.3
-        let total = pillW * 2 + gap
-        let x0 = bounds.midX - total / 2 + eyeOffset.x
-        // Both eyes squash vertically while blinking, then reopen to the tall pills.
-        let eyeH = pillH + (2.4 - pillH) * blinkAmount
-        let eyeY = bounds.midY - eyeH / 2 + eyeOffset.y
-        let radius = min(pillW, eyeH) / 2
-        NSBezierPath(roundedRect: NSRect(x: x0, y: eyeY, width: pillW, height: eyeH), xRadius: radius, yRadius: radius).fill()
-        let rightX = x0 + pillW + gap
-        NSBezierPath(roundedRect: NSRect(x: rightX, y: eyeY, width: pillW, height: eyeH), xRadius: radius, yRadius: radius).fill()
+        let eyes = GrokBotGlobe.projectEyes(yaw: yaw.value, pitch: pitch.value,
+                                            center: NSPoint(x: bounds.midX, y: bounds.midY),
+                                            blink: blinkAmount)
+        for eye in [eyes.left, eyes.right] {
+            let r = min(eye.width, eye.height) / 2
+            NSBezierPath(roundedRect: eye.rect, xRadius: r, yRadius: r).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     func look(at pointer: NSPoint, center: NSPoint) {
-        let target = GrokBotFollow.eyeOffset(from: center, to: pointer)
-        let next = NSPoint(x: eyeOffset.x + (target.x - eyeOffset.x) * 0.35,
-                           y: eyeOffset.y + (target.y - eyeOffset.y) * 0.35)
-        guard hypot(next.x - eyeOffset.x, next.y - eyeOffset.y) > 0.05 else { return }
-        eyeOffset = next
-        needsDisplay = true
+        let angles = GrokBotGlobe.lookAngles(from: center, to: pointer)
+        targetYaw = angles.yaw
+        targetPitch = angles.pitch
+        if animTimer == nil { startAnimating() }
     }
 
     func blink(duration: TimeInterval) {
@@ -1219,7 +1481,7 @@ private final class GrokBotButtonView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        // Open the menu only on the visible circle. Do not click, wink, or start a drag.
+        // Open the menu only on the visible circle. Do not click, blink, or start a drag.
         guard let menu = menu(for: event) else { return }
         GrokBotButton.menuOpened()
         NSMenu.popUpContextMenu(menu, with: event, for: self)
@@ -1228,7 +1490,8 @@ private final class GrokBotButtonView: NSView {
 }
 
 /// `--grok-button-selftest`: defaults, keystroke synthesis (without posting), 57 pt placement,
-/// persistent visibility, glide-on-idle, Glint-busy hide, and click suppress/reappear.
+/// persistent visibility, glide-on-idle, Glint-busy hide, click suppress/reappear,
+/// 3D eye projection, spring settle, squash clamp, and idle breath bounds.
 @MainActor
 enum GrokBotSelfTest {
     static func run() {
@@ -1468,6 +1731,78 @@ enum GrokBotSelfTest {
         if let savedMenuDelay { UserDefaults.standard.set(savedMenuDelay, forKey: "grok.delay") }
         else { UserDefaults.standard.removeObject(forKey: "grok.delay") }
 
+        let globeCenter = NSPoint(x: 0, y: 0)
+        let restEyes = GrokBotGlobe.projectEyes(yaw: 0, pitch: 0, center: globeCenter)
+        let restSymmetric = abs(restEyes.left.width - restEyes.right.width) < 0.01
+            && abs(restEyes.left.height - restEyes.right.height) < 0.01
+            && abs(restEyes.left.mid.x + restEyes.right.mid.x) < 0.01
+            && abs(restEyes.left.mid.y - restEyes.right.mid.y) < 0.01
+            && abs(restEyes.left.depth - restEyes.right.depth) < 0.01
+        let restInside = GrokBotGlobe.eyeInsideCircle(restEyes.left, center: globeCenter)
+            && GrokBotGlobe.eyeInsideCircle(restEyes.right, center: globeCenter)
+        log("globe rest symmetric=\(restSymmetric) inside=\(restInside) leftW=\(String(format: "%.2f", restEyes.left.width)) rightW=\(String(format: "%.2f", restEyes.right.width))")
+
+        let turned = GrokBotGlobe.projectEyes(yaw: GrokBotGlobe.maxLook, pitch: 0, center: globeCenter)
+        let fartherNarrower = turned.right.width < turned.left.width && turned.right.depth < turned.left.depth
+        let turnedInside = GrokBotGlobe.eyeInsideCircle(turned.left, center: globeCenter)
+            && GrokBotGlobe.eyeInsideCircle(turned.right, center: globeCenter)
+        log("globe yaw+ fartherNarrower=\(fartherNarrower) inside=\(turnedInside) nearW=\(String(format: "%.2f", turned.left.width)) farW=\(String(format: "%.2f", turned.right.width)) nearZ=\(String(format: "%.2f", turned.left.depth)) farZ=\(String(format: "%.2f", turned.right.depth))")
+
+        let posed = GrokBotGlobe.projectEyes(yaw: GrokBotGlobe.maxLook, pitch: 0.2, center: globeCenter)
+        let blinked = GrokBotGlobe.projectEyes(yaw: GrokBotGlobe.maxLook, pitch: 0.2, center: globeCenter, blink: 1)
+        let blinkProjected = blinked.left.height < posed.left.height && blinked.right.height < posed.right.height
+            && abs(blinked.left.width - posed.left.width) < 0.01
+            && abs(blinked.right.width - posed.right.width) < 0.01
+            && blinked.right.width < blinked.left.width
+            && GrokBotGlobe.eyeInsideCircle(blinked.left, center: globeCenter)
+            && GrokBotGlobe.eyeInsideCircle(blinked.right, center: globeCenter)
+        log("globe blink projected=\(blinkProjected) leftH=\(String(format: "%.2f", blinked.left.height)) rightH=\(String(format: "%.2f", blinked.right.height)) farW=\(String(format: "%.2f", blinked.right.width))")
+
+        var yawSpring = GrokBotSpring()
+        var pitchSpring = GrokBotSpring()
+        let yawTarget = GrokBotGlobe.maxLook
+        let pitchTarget = -GrokBotGlobe.maxLook * 0.6
+        var springFinite = true
+        var prevYawErr = abs(yawTarget)
+        var yawSettling = true
+        for i in 0..<120 {
+            yawSpring.step(toward: yawTarget, dt: 1 / 60)
+            pitchSpring.step(toward: pitchTarget, dt: 1 / 60)
+            if !yawSpring.isFinite || !pitchSpring.isFinite { springFinite = false }
+            let err = abs(yawTarget - yawSpring.value)
+            if i > 8, err > prevYawErr + 0.08 { yawSettling = false }
+            prevYawErr = err
+        }
+        yawSpring.step(toward: yawTarget, dt: 4)
+        let springOK = springFinite && yawSettling
+            && abs(yawSpring.value - yawTarget) < 0.03
+            && abs(pitchSpring.value - pitchTarget) < 0.03
+            && abs(yawSpring.velocity) < 0.2
+            && yawSpring.isFinite
+        log("globe spring converge=\(springOK) finite=\(springFinite) yaw=\(String(format: "%.3f", yawSpring.value)) pitch=\(String(format: "%.3f", pitchSpring.value))")
+
+        let restSquash = GrokBotGlobe.squash(yawVelocity: 0, pitchVelocity: 0)
+        let fastSquash = GrokBotGlobe.squash(yawVelocity: 40, pitchVelocity: -18, glideX: 220, glideY: -80)
+        let squashClamped = abs(fastSquash.x - 1) <= GrokBotGlobe.maxSquash + 0.0001
+            && abs(fastSquash.y - 1) <= GrokBotGlobe.maxSquash + 0.0001
+            && abs(restSquash.x - 1) < 0.0001 && abs(restSquash.y - 1) < 0.0001
+        log("globe squash clamp=\(squashClamped) sx=\(String(format: "%.3f", fastSquash.x)) sy=\(String(format: "%.3f", fastSquash.y))")
+
+        var maxBob: CGFloat = 0
+        var maxBreath: CGFloat = 0
+        for i in 0..<72 {
+            let breath = GrokBotGlobe.idleBreath(at: TimeInterval(i) * GrokBotGlobe.breathPeriod / 72)
+            maxBob = max(maxBob, abs(breath.bob))
+            maxBreath = max(maxBreath, abs(breath.scale - 1))
+        }
+        let breathOK = maxBob <= 2.0 + 0.001 && maxBreath <= 0.015 + 0.0001
+            && GrokBotGlobe.breathPeriod >= 3 && GrokBotGlobe.breathPeriod <= 4
+        log("globe breath bob=\(String(format: "%.2f", maxBob)) scale=\(String(format: "%.3f", maxBreath)) period=\(GrokBotGlobe.breathPeriod) ok=\(breathOK)")
+
+        let fitted = GrokBotGlobe.fittedMotion(hover: true, breath: 1.015, squashX: 1.06, squashY: 0.94, bob: 1.6)
+        let fittedExtent = GrokBotGlobe.radius * max(fitted.sx, fitted.sy) + abs(fitted.bob) + GrokBotGlobe.shadowExtent
+        let fittedOK = fittedExtent <= GrokBotGlobe.radius + 16 - 0.3
+        log("globe pad fit=\(fittedOK) extent=\(String(format: "%.2f", fittedExtent)) limit=\(String(format: "%.2f", GrokBotGlobe.radius + 16))")
         NSApp.terminate(nil)
     }
 }
