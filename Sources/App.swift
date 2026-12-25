@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let i = args.firstIndex(of: "--grok-button-demo"), i + 1 < args.count { GrokBotDemo.run(out: args[i + 1]); return }
         if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
+        if let i = args.firstIndex(of: "--sooty-selftest") { SootySelfTest.run(pictures: i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil); return }
+        if args.contains("--assistant-selftest") { AssistantSelfTest.run(); return }
+        if args.contains("--skydive-trigger-test") { SkydiveTest.run(); return }
         AppController.shared.start()
         if args.contains("--settings") { SettingsWindow.show() }
         if args.contains("--ring-open") { ActionRing.show(); if let f = ActionRing.frame { ScrollTest.log("ring frame", Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)) } } // for screenshots of the ring
@@ -184,7 +187,7 @@ final class AppController: NSObject, NSMenuDelegate {
         let edge = item("Edge Widget", nil, #selector(toggleEdgeWidget))
         edge.state = EdgeWidget.isVisible ? .on : .off
         menu.addItem(edge)
-        let grok = item("Grok Bot Button", nil, #selector(toggleGrokBotButton))
+        let grok = item("Sooty Button", nil, #selector(toggleGrokBotButton))
         grok.state = GrokBotSettings.enabled ? .on : .off
         menu.addItem(grok)
         let ring = item("Middle-Click Action Ring", nil, #selector(toggleRing))
@@ -343,6 +346,7 @@ final class AppController: NSObject, NSMenuDelegate {
         guard let url = Store.savePNG(img) else { Toast.show("Could not save capture"); return }
         // Every screenshot also lands in the save folder right away.
         if Store.exportCopy(url) == nil { Toast.show("Could not save a copy to your save folder") }
+        GrokBotButton.snapped()
         QuickAccess.show(url: url, isVideo: false)
         NotificationCenter.default.post(name: Onboarding.didCapture, object: nil)
     }
@@ -578,9 +582,11 @@ enum Shots {
 enum ScrollTest {
     static func log(_ items: Any...) {
         let line = items.map { "\($0)" }.joined(separator: " ") + "\n"
-        let url = URL(fileURLWithPath: "/tmp/glint-scrolltest.log")
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-        else { try? Data(line.utf8).write(to: url) }
+        // Appends in one go, so tests running side by side don't write over each other.
+        let file = open("/tmp/glint-scrolltest.log", O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard file >= 0 else { return }
+        _ = Array(line.utf8).withUnsafeBytes { write(file, $0.baseAddress, $0.count) }
+        close(file)
     }
     static func run(_ spec: String) {
         let n = spec.split(separator: ",").compactMap { Double($0) }

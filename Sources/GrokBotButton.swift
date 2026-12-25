@@ -2,9 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 import QuartzCore
 
-/// Floating Grok Bot button. While the feature is on, a white circle stays near the pointer
-/// and glides to a new spot after a short pause. One click posts Grok Bot's Point and Chat
-/// shortcut (⌥Space by default) without taking focus from the app in front.
+/// Floating Grok Bot button. While the feature is on, Sooty stays near the pointer and glides to a new
+/// spot after a short pause. One click starts the chosen assistant (see Assistants.swift). For Grok Bot
+/// that posts its Point and Chat shortcut (⌥Space by default) without taking focus from the app in front.
 @MainActor
 enum GrokBotSettings {
     /// Where the button's settings live. The self-test swaps in a throwaway suite.
@@ -41,6 +41,17 @@ enum GrokBotSettings {
     static var movement: GrokBotMovement {
         get { GrokBotMovement(rawValue: d.string(forKey: "grok.movement") ?? "") ?? defaultMovement }
         set { d.set(newValue.rawValue, forKey: "grok.movement"); GrokBotButton.movementChanged() }
+    }
+
+    static var distance: GrokBotDistance {
+        get { GrokBotDistance(rawValue: d.string(forKey: "grok.distance") ?? "") ?? .normal }
+        set { d.set(newValue.rawValue, forKey: "grok.distance"); GrokBotButton.movementChanged() }
+    }
+
+    /// What a click starts. Stays saved while its app is missing; see `Assistant.effective`.
+    static var assistant: Assistant {
+        get { Assistant(rawValue: d.string(forKey: "grok.assistant") ?? "") ?? .grokBot }
+        set { d.set(newValue.rawValue, forKey: "grok.assistant"); GrokBotButton.assistantChanged() }
     }
 
     static var color: SootyColor {
@@ -277,6 +288,21 @@ enum GrokBotMovement: String, CaseIterable, Identifiable {
     }
 }
 
+/// How far the button floats from the pointer, sideways and down.
+enum GrokBotDistance: String, CaseIterable, Identifiable {
+    case close, normal, far, farthest
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var points: CGFloat {
+        switch self {
+        case .close: return 12
+        case .normal: return 30
+        case .far: return 60
+        case .farthest: return 100
+        }
+    }
+}
+
 enum GrokBotHalf: String { case left, right }
 
 /// Where the button last parked: display identity plus left/right half of that display.
@@ -354,6 +380,8 @@ struct GrokBotEyePose: Equatable {
     var width: CGFloat
     var height: CGFloat
     var depth: CGFloat
+    /// How round its corners are, when it isn't a pill.
+    var corner: CGFloat? = nil
 
     var rect: NSRect {
         NSRect(x: mid.x - width / 2, y: mid.y - height / 2, width: width, height: height)
@@ -451,7 +479,7 @@ enum GrokBotGlobe {
         let look = fitLook(face, yaw: min(max(yaw, -maxLook), maxLook) * face.follow,
                            pitch: min(max(pitch, -maxLook), maxLook) * face.follow)
         var parts = place(face, yaw: look.yaw, pitch: look.pitch, center: center)
-        let b = min(max(blink, 0), 1)
+        let b = min(max(blink, face.shut, 0), 1)
         parts.left.height += (closedEye - parts.left.height) * b
         parts.right.height += (closedEye - parts.right.height) * b
         return parts
@@ -463,8 +491,11 @@ enum GrokBotGlobe {
                               center: NSPoint) -> (left: GrokBotEyePose, right: GrokBotEyePose, mouth: GrokBotEyePose) {
         let u = Sooty.unit
         func eye(_ side: CGFloat) -> GrokBotEyePose {
-            project(x: (face.eyeX + side * face.gap) * u, y: face.eyeY * u, width: face.eye * u, height: face.eye * u,
-                    yaw: yaw, pitch: pitch, center: center)
+            let size = face.eyes.size(face.eye)
+            var e = project(x: (face.eyeX + side * face.gap) * u, y: face.eyeY * u, width: size.width * u, height: size.height * u,
+                            yaw: yaw, pitch: pitch, center: center)
+            e.corner = face.eyes.corner.map { $0 * u }
+            return e
         }
         return (eye(-1), eye(1), project(x: 0, y: face.mouthY * u, width: face.mouthW * u, height: face.mouthH * u,
                                          yaw: yaw, pitch: pitch, center: center))
@@ -487,7 +518,7 @@ enum GrokBotGlobe {
 
     /// How far a pill's rounded outline reaches from the button's centre.
     static func reach(_ eye: GrokBotEyePose, center: NSPoint) -> CGFloat {
-        let r = min(eye.width, eye.height) / 2
+        let r = eye.corner ?? min(eye.width, eye.height) / 2
         return hypot(abs(eye.mid.x - center.x) + eye.width / 2 - r, abs(eye.mid.y - center.y) + eye.height / 2 - r) + r
     }
 
@@ -552,6 +583,17 @@ enum GrokBotGlobe {
 struct GrokBotTestInput {
     var pointer: NSPoint
     var busy = false
+    var available: [Assistant] = [.grokBot]
+    /// What a click would have started, and what it would have said, instead of doing either.
+    var started: [Assistant] = []
+    var said: [String] = []
+    /// Added to the clock, so ten minutes don't take ten minutes.
+    var ahead: TimeInterval = 0
+    var idle: TimeInterval = 0
+    var scene = SootyAlone.Scene.here
+    /// The window the pointer holds.
+    var held: NSRect?
+    var calling = false
 }
 
 @MainActor
@@ -562,7 +604,11 @@ enum GrokBotButton {
     static let size: CGFloat = 57
     static let pad: CGFloat = 16
     static let panelSize: CGFloat = 89
-    static let offset: CGFloat = 30
+    static var offset: CGFloat { GrokBotSettings.distance.points }
+    /// From the button's middle to the pointer while it rests beside it. Stagnant doesn't rest beside the pointer.
+    static var restDistance: CGFloat {
+        GrokBotSettings.movement == .stagnant ? .infinity : hypot(offset + size / 2, offset + size / 2)
+    }
     static let halo: CGFloat = 12
     static let glideDuration: TimeInterval = 0.18
     static let reappearAfter: TimeInterval = 0.8
@@ -570,6 +616,8 @@ enum GrokBotButton {
     static let clickHold: TimeInterval = 0.3
     /// Back from a click, it thinks for this long.
     static let thinkFor: TimeInterval = 3
+    /// A second click this soon belongs to a double-click, and starts nothing more.
+    static let doubleClick: TimeInterval = 0.5
 
     private static var panel: GrokBotPanel?
     private static var machine = GrokBotMachine()
@@ -584,8 +632,24 @@ enum GrokBotButton {
     private static var glintHolding = false
     private static var parked: GrokBotAnchor?
     private static var thinkUntil = Date.distantPast
+    private static var lastStart = Date.distantPast
+    /// Counts how often it was switched off, so what a click left pending doesn't reach into the next time.
+    private static var runs = 0
     private static var view: GrokBotButtonView? { panel?.contentView as? GrokBotButtonView }
     static var mood: SootyMood? { view?.mood }
+    /// The face it wears, which an act can change for a second.
+    static var worn: SootyMood? { view?.worn }
+    static var isActing: Bool { view?.isActing == true }
+    /// How far it leans right now, in points.
+    static var leans: CGPoint { view?.leans ?? .zero }
+    /// How far its headphones are on, 0 to 1.
+    static var phones: CGFloat { view?.phones ?? 0 }
+    /// The eyes as last drawn.
+    static var eyes: SootyEyes? { view?.eyes }
+    /// Glint took a screenshot.
+    static func snapped() { alone.snapped(at: clock) }
+    private static var alone = SootyAlone()
+    private static var clock: TimeInterval { Date().timeIntervalSinceReferenceDate + (test?.ahead ?? 0) }
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
     static var isClickingButton = false
     /// True while the button is being dragged, so idle blinks pause until the drop.
@@ -598,18 +662,38 @@ enum GrokBotButton {
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
 
     /// Native right-click menu for the button. Built fresh so checkmarks and the shortcut stay live.
-    static func makeContextMenu() -> NSMenu {
+    static func makeContextMenu(available: [Assistant]? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = GrokBotContextMenu.shared
         let actions = GrokBotContextMenu.shared
 
-        let point = NSMenuItem(title: "Point and Chat...", action: #selector(GrokBotContextMenu.pointAndChat), keyEquivalent: "")
-        point.target = actions
-        applyMenuShortcut(point, GrokBotSettings.shortcut)
-        menu.addItem(point)
+        let available = available ?? availableAssistants
+        let clickStarts = Assistant.effective(saved: GrokBotSettings.assistant, available: available)
+        // The click already covers the default, so the menu lists the others. With only one there is
+        // nothing to choose, and it stays here on its own.
+        for assistant in available where available.count == 1 || assistant != clickStarts {
+            let it = NSMenuItem(title: assistant.title, action: #selector(GrokBotContextMenu.startAssistant(_:)), keyEquivalent: "")
+            it.target = actions
+            it.representedObject = assistant.rawValue
+            if assistant == .grokBot { applyMenuShortcut(it, GrokBotSettings.shortcut) }
+            menu.addItem(it)
+        }
+        if !available.isEmpty { menu.addItem(.separator()) }
 
-        menu.addItem(.separator())
+        if available.count > 1 {
+            let click = NSMenuItem(title: "Click Starts", action: nil, keyEquivalent: "")
+            let clickMenu = NSMenu()
+            for assistant in available {
+                let it = NSMenuItem(title: assistant.title, action: #selector(GrokBotContextMenu.setAssistant(_:)), keyEquivalent: "")
+                it.target = actions
+                it.representedObject = assistant.rawValue
+                it.state = assistant == clickStarts ? .on : .off
+                clickMenu.addItem(it)
+            }
+            click.submenu = clickMenu
+            menu.addItem(click)
+        }
 
         let movement = NSMenuItem(title: "Movement", action: nil, keyEquivalent: "")
         let movementMenu = NSMenu()
@@ -635,6 +719,18 @@ enum GrokBotButton {
         }
         color.submenu = colorMenu
 
+        let distance = NSMenuItem(title: "Distance", action: nil, keyEquivalent: "")
+        let distanceMenu = NSMenu()
+        for choice in GrokBotDistance.allCases {
+            let it = NSMenuItem(title: choice.title, action: #selector(GrokBotContextMenu.setDistance(_:)), keyEquivalent: "")
+            it.target = actions
+            it.representedObject = choice.rawValue
+            it.state = GrokBotSettings.distance == choice ? .on : .off
+            distanceMenu.addItem(it)
+        }
+        distance.submenu = distanceMenu
+        menu.addItem(distance)
+
         let delay = NSMenuItem(title: "Follow Delay", action: nil, keyEquivalent: "")
         let delayMenu = NSMenu()
         for (value, label) in GrokBotSettings.delayChoices {
@@ -650,9 +746,11 @@ enum GrokBotButton {
 
         menu.addItem(.separator())
 
-        let open = NSMenuItem(title: "Open Grok Bot", action: #selector(GrokBotContextMenu.openGrokBot), keyEquivalent: "")
-        open.target = actions
-        menu.addItem(open)
+        if available.contains(.grokBot) {
+            let open = NSMenuItem(title: "Open Grok Bot", action: #selector(GrokBotContextMenu.openGrokBot), keyEquivalent: "")
+            open.target = actions
+            menu.addItem(open)
+        }
 
         let settings = NSMenuItem(title: "Settings...", action: #selector(GrokBotContextMenu.openSettings), keyEquivalent: ",")
         settings.keyEquivalentModifierMask = .command
@@ -733,6 +831,19 @@ enum GrokBotButton {
         }
     }
 
+    /// All that Sooty's own window shows while it leans or is on a call, for the self-test's pictures and checks.
+    static func whole(_ color: SootyColor, mood: SootyMood = .peek, lean: SootyLean? = nil, calling: Bool = false) -> NSImage {
+        let view = GrokBotButtonView(frame: NSRect(x: 0, y: 0, width: panelSize, height: panelSize))
+        view.color = color
+        view.setMood(mood, animated: false)
+        view.rest(lean, calling: calling)
+        return NSImage(size: view.bounds.size, flipped: false) { _ in
+            guard let g = NSGraphicsContext.current?.cgContext else { return false }
+            view.layer?.render(in: g)
+            return true
+        }
+    }
+
     static func apply() {
         if GrokBotSettings.enabled { start() } else { stop() }
     }
@@ -740,6 +851,7 @@ enum GrokBotButton {
     static func start() {
         ensurePanel()
         if monitors.isEmpty, test == nil { installMonitors() }
+        if test == nil { calls.start() }
         if tick == nil {
             tick = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
                 MainActor.assumeIsolated { pulse() }
@@ -757,6 +869,7 @@ enum GrokBotButton {
     }
 
     static func stop() {
+        runs += 1
         idleWork?.cancel(); idleWork = nil
         reappearWork?.cancel(); reappearWork = nil
         cancelBlink()
@@ -767,15 +880,17 @@ enum GrokBotButton {
         isMenuOpen = false
         applyMovementAfterMenu = false
         machine.disable()
+        calls.stop(); onCall = false; hearCall()
         thinkUntil = .distantPast
         hide(animated: false)
         (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
         panel?.orderOut(nil)
     }
 
-    /// Places the visible 57 pt circle ~30 pt below-right of the cursor, flipping and clamping
+    /// Places the visible 57 pt circle below-right of the cursor, `offset` away (the Distance setting unless given), flipping and clamping
     /// so the circle stays inside `visible` and never covers the pointer.
-    static func circleFrame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
+    static func circleFrame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat? = nil) -> NSRect {
+        let offset = offset ?? self.offset
         let candidates = [
             NSPoint(x: cursor.x + offset, y: cursor.y - offset - size),             // below-right
             NSPoint(x: cursor.x - offset - size, y: cursor.y - offset - size),      // below-left
@@ -815,7 +930,7 @@ enum GrokBotButton {
         circle.insetBy(dx: -pad, dy: -pad)
     }
 
-    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat = 30) -> NSRect {
+    static func frame(cursor: NSPoint, visible: NSRect, size: CGFloat = 57, offset: CGFloat? = nil) -> NSRect {
         panelFrame(for: circleFrame(cursor: cursor, visible: visible, size: size, offset: offset))
     }
 
@@ -862,28 +977,52 @@ enum GrokBotButton {
         return out
     }
 
-    static func trigger() {
-        // Without Grok Bot the shortcut would land in whatever app is in front.
-        guard test != nil || GrokBotSettings.hasManualShortcut || GrokBotSettings.isInstalled() else {
-            Toast.show("Grok Bot isn't installed")
+    static var availableAssistants: [Assistant] { test?.available ?? Assistant.available }
+
+    /// What a click would start now.
+    static var clickStarts: Assistant? {
+        Assistant.effective(saved: GrokBotSettings.assistant, available: availableAssistants)
+    }
+
+    static func assistantChanged() { view?.refreshTip() }
+
+    static var tip: String? { view?.toolTip }
+
+    /// Starts `picked`, or the default when nothing was picked.
+    static func trigger(_ picked: Assistant? = nil) {
+        guard Date().timeIntervalSince(lastStart) > doubleClick else { return }
+        // Without its app a shortcut or an address would land somewhere else.
+        guard let assistant = picked ?? clickStarts, availableAssistants.contains(assistant) else {
+            let text = picked.map { "\($0.title) isn't installed" } ?? "Install Grok Bot or ChatGPT to use Sooty"
+            if test != nil { test?.said.append(text) } else { Toast.show(text) }
             return
         }
-        let resolved = GrokBotSettings.resolvedShortcut()
-        Diag.log("grok: trigger() trusted=\(Access.trusted) shortcut=\(resolved.shortcut.display) source=\(resolved.source.rawValue)")
+        lastStart = Date()
+        Diag.log("grok: trigger() \(assistant.rawValue)")
         cancelBlink()
         view?.setMood(.surprised)
         machine.click()
         thinkUntil = Date().addingTimeInterval(clickHold + reappearAfter + thinkFor)
         idleWork?.cancel(); idleWork = nil
+        let run = runs
         DispatchQueue.main.asyncAfter(deadline: .now() + clickHold) {
             MainActor.assumeIsolated {
+                guard run == runs else { return } // switched off since, or off and on
                 hide(animated: true)
                 scheduleReappear()
             }
         }
-        // Let the mouse click finish before the global shortcut fires.
+        // Let the mouse click finish before anything starts.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            MainActor.assumeIsolated { postShortcut() }
+            MainActor.assumeIsolated { start(assistant) }
+        }
+    }
+
+    private static func start(_ assistant: Assistant) {
+        if test != nil { test?.started.append(assistant); return }
+        switch assistant {
+        case .grokBot: postShortcut()
+        case .skydive: AssistantLauncher.openSkydive()
         }
     }
 
@@ -899,7 +1038,6 @@ enum GrokBotButton {
     }
 
     private static func postShortcut(then done: (() -> Void)? = nil) {
-        if test != nil { done?(); return }
         Diag.log("grok: Access.trusted=\(Access.trusted)")
         guard Access.ensure("Grok Bot button") else {
             Diag.log("grok: Accessibility missing, shortcut not posted")
@@ -932,13 +1070,20 @@ enum GrokBotButton {
 
     private static func pulse() {
         guard GrokBotSettings.enabled else { return }
+        hearCall()
         let mouse = pointer
         if isVisible, let circle = circleOnScreen() {
             let center = NSPoint(x: circle.midX, y: circle.midY)
-            view?.look(at: mouse, center: center)
+            // On a call it looks ahead and lets the pointer be, but a click still counts.
+            view?.look(at: alone.calling ? center : mouse, center: center)
             view?.setMood(.resolve(pressed: isClickingButton || machine.phase == .suppressed, thinking: Date() < thinkUntil,
-                                   distance: hypot(mouse.x - center.x, mouse.y - center.y), was: view?.mood ?? .calm))
+                                   distance: alone.calling ? .infinity : hypot(mouse.x - center.x, mouse.y - center.y), was: view?.mood ?? .calm,
+                                   parked: restDistance))
+            makeRoom(center)
+            notice()
         } else {
+            lookAway()
+            drag = SootyDrag(); view?.lean(nil)
             (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
         }
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
@@ -965,6 +1110,81 @@ enum GrokBotButton {
         } else if machine.phase == .waiting, Date().timeIntervalSince(lastMove) >= GrokBotSettings.delay {
             glide(at: mouse)
         }
+    }
+
+    /// What Sooty does by itself.
+    private static func notice() {
+        guard let view else { return }
+        if let act = alone.notice(.init(time: clock, mood: view.mood, acting: view.isActing || view.isLeaning, idle: idle(), scene: scene)) { view.play(act) }
+    }
+
+    /// Headphones on when a call starts, and off when it ends.
+    private static func hearCall() {
+        let now = test?.calling ?? onCall
+        guard now != alone.calling else { return }
+        alone.calling = now
+        view?.calling = now
+        if now, isVisible { view?.lean(nil); view?.play(.call) }
+    }
+    private static let calls = CallWatch { onCall = $0 }
+    private static var onCall = false
+
+    /// Leans out of the way of a window that's dragged past.
+    private static func makeRoom(_ middle: NSPoint) {
+        guard let view else { return }
+        let lean = alone.calling ? nil : drag.look(held(), middle: middle)
+        view.lean(lean)
+        guard let lean else { return }
+        alone.leaned(at: clock)
+        if view.isLeaning { view.look(at: NSPoint(x: middle.x + lean.eyes.x * 260, y: middle.y + lean.eyes.y * 260), center: middle) }
+    }
+    private static var drag = SootyDrag()
+
+    /// Where the window under the pointer is, while the button is held and the pointer moves. macOS tells this without a
+    /// permission, and it's only asked during a drag.
+    private static func held() -> NSRect? {
+        if let test { return test.held }
+        guard NSEvent.pressedMouseButtons & 1 == 1, !isClickingButton, !isMenuOpen else { grip = nil; return nil }
+        let mouse = pointer
+        guard let from = grip else { grip = (mouse, nil, false); return nil }
+        if !from.looked {
+            guard hypot(mouse.x - from.at.x, mouse.y - from.at.y) > 2 else { return nil }
+            grip = (from.at, window(at: mouse), true)
+        }
+        guard let id = grip?.window, let w = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return nil }
+        return frame(w)
+    }
+    /// Where the button went down, and the window there once the pointer moved.
+    private static var grip: (at: NSPoint, window: CGWindowID?, looked: Bool)?
+
+    /// The ordinary window in front at `p`.
+    private static func window(at p: NSPoint) -> CGWindowID? {
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return all.first { $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 && frame($0)?.contains(p) == true }?[kCGWindowNumber as String] as? CGWindowID
+    }
+
+    private static func frame(_ window: [String: Any]) -> NSRect? {
+        guard let b = window[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
+        return NSRect(x: r.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - r.maxY, width: r.width, height: r.height)
+    }
+
+    /// Hidden.
+    private static func lookAway() { alone.lookAway(at: clock, idle: idle()) }
+
+    /// Seconds since the last key or movement on this Mac, asked once a second.
+    private static func idle() -> TimeInterval? {
+        guard Date() >= nextIdle else { return nil }
+        nextIdle = Date().addingTimeInterval(1)
+        if let test { return test.idle }
+        return CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }
+    }
+    private static var nextIdle = Date.distantPast
+
+    private static func scene() -> SootyAlone.Scene {
+        if let test { return test.scene }
+        let login = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if login?["CGSSessionScreenIsLocked"] as? Bool == true || login?[kCGSessionOnConsoleKey as String] as? Bool == false { return .locked }
+        return NSApp.currentSystemPresentationOptions.contains(.fullScreen) ? .full : .here
     }
 
     private static func handleMove(_ mouse: NSPoint) {
@@ -1018,7 +1238,8 @@ enum GrokBotButton {
         let screens = NSScreen.screens.map(\.visibleFrame)
         let fallback = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
         let origin = GrokBotFollow.clampPinned(circle.origin, size: size, screens: screens, fallback: fallback)
-        p.setFrame(panelFrame(for: NSRect(origin: origin, size: NSSize(width: size, height: size))), display: true)
+        let at = NSRect(origin: origin, size: NSSize(width: size, height: size))
+        p.setFrame(panelFrame(for: at), display: true)
     }
 
     /// Drop the button where the drag ended. Stagnant persists the spot; Halfway re-anchors
@@ -1114,6 +1335,7 @@ enum GrokBotButton {
     }
 
     private static func fadeIn(_ p: NSPanel) {
+        if let act = alone.flash(at: clock) { view?.play(act, already: true) }
         (p.contentView as? GrokBotButtonView)?.startAnimating()
         p.alphaValue = 0
         p.orderFrontRegardless()
@@ -1317,7 +1539,15 @@ final class GrokBotContextMenu: NSObject, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) { GrokBotButton.menuOpened() }
     func menuDidClose(_ menu: NSMenu) { GrokBotButton.menuClosed() }
 
-    @objc func pointAndChat() { GrokBotButton.trigger() }
+    @objc func startAssistant(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let assistant = Assistant(rawValue: raw) else { return }
+        GrokBotButton.trigger(assistant)
+    }
+
+    @objc func setAssistant(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let assistant = Assistant(rawValue: raw) else { return }
+        GrokBotSettings.assistant = assistant
+    }
 
     @objc func setMovement(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
@@ -1328,6 +1558,11 @@ final class GrokBotContextMenu: NSObject, NSMenuDelegate {
     @objc func setColor(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let color = SootyColor(rawValue: raw) else { return }
         GrokBotSettings.color = color
+    }
+
+    @objc func setDistance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let distance = GrokBotDistance(rawValue: raw) else { return }
+        GrokBotSettings.distance = distance
     }
 
     @objc func setDelay(_ sender: NSMenuItem) {
@@ -1376,7 +1611,15 @@ private final class GrokBotButtonView: NSView {
     private var glideUntil: CFTimeInterval = 0
     private var animTimer: Timer?
     private var lastTick: CFTimeInterval = 0
+    /// What the moment calls for, and the face it wears: that mood's, or the one an act puts on for a second.
     private(set) var mood = SootyMood.calm
+    private(set) var worn = SootyMood.calm
+    private var moves = SootyMoves()
+    private var sway = SootySway()
+    var isActing: Bool { moves.act != nil }
+    var isLeaning: Bool { sway.lean != nil }
+    var leans: CGPoint { sway.at }
+    var eyes: SootyEyes { face.eyes }
     /// The face as last drawn, and the one the current mood started from.
     private var face = SootyMood.calm.face
     private var fromFace = SootyMood.calm.face
@@ -1388,8 +1631,23 @@ private final class GrokBotButtonView: NSView {
     private let coatLayer = CALayer()
     /// Left eye, right eye, mouth.
     private let faceLayers = [CALayer(), CALayer(), CALayer()]
+    /// Both eyes, whenever they aren't simply open.
+    private let eyeLayers = [CAShapeLayer(), CAShapeLayer()]
     private let dotLayers = Sooty.dots.map { _ in CALayer() }
     private let strokesLayer = CAShapeLayer()
+    /// On a call. The headphones go on a moment later.
+    var calling = false {
+        didSet {
+            guard calling != oldValue else { return }
+            phonesAt = CACurrentMediaTime() + 0.2
+            if calling { paint() }
+            if window?.isVisible == true { startAnimating() }
+        }
+    }
+    private let phonesLayer = CALayer()
+    /// How far they're on, 0 to 1.
+    private(set) var phones: CGFloat = 0
+    private var phonesAt: CFTimeInterval = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1408,11 +1666,13 @@ private final class GrokBotButtonView: NSView {
         layer?.addSublayer(strokesLayer)
         layer?.addSublayer(bodyLayer)
         bodyLayer.addSublayer(coatLayer)
-        for l in [bodyLayer, coatLayer] {
+        for l in [bodyLayer, coatLayer, phonesLayer] {
             l.bounds = CGRect(origin: .zero, size: frame.size)
             l.position = center
         }
         faceLayers.forEach(bodyLayer.addSublayer)
+        eyeLayers.forEach(bodyLayer.addSublayer)
+        bodyLayer.addSublayer(phonesLayer)
         paint()
         place(at: CACurrentMediaTime())
     }
@@ -1443,7 +1703,8 @@ private final class GrokBotButtonView: NSView {
     }
 
     func refreshTip() {
-        toolTip = "Point and Chat  \(GrokBotSettings.shortcut.display)"
+        let starts = GrokBotButton.clickStarts
+        toolTip = starts == .grokBot ? "Point and Chat  \(GrokBotSettings.shortcut.display)" : starts?.title
     }
 
     /// Runs the face and squash at 30 fps until they settle. Core Animation breathes on its own after that,
@@ -1478,31 +1739,68 @@ private final class GrokBotButtonView: NSView {
 
     /// The face eases into the new mood; a surprise also hops.
     func setMood(_ new: SootyMood, animated: Bool = true, at time: CFTimeInterval = CACurrentMediaTime()) {
-        if new != mood {
-            fromFace = face
-            mood = new
-            moodStart = time
-            if animated { startAnimating() }
-        }
-        guard !animated else { return }
+        mood = new
+        if !new.isIdle { sway.lean = nil }
+        if animated { moves.rest(new) } else { moves.stop() }
+        wear(wanted, at: time)
+        if animated { return }
         moodStart = -.infinity
         place(at: time)
     }
 
+    /// An act's face, then the one for a window going past, then the mood's.
+    private var wanted: SootyMood { moves.worn ?? (sway.lean != nil ? .peek : mood) }
+
+    /// Makes room for a window, or stands up straight again. A click or a thought comes first.
+    func lean(_ new: SootyLean?) {
+        let new = mood.isIdle ? new : nil
+        guard new != sway.lean else { return }
+        if new != nil, sway.lean == nil { moves.stop() }
+        sway.lean = new
+        wear(wanted, at: CACurrentMediaTime())
+        startAnimating()
+    }
+
+    private func wear(_ new: SootyMood, at time: CFTimeInterval) {
+        guard new != worn else { return }
+        fromFace = face
+        worn = new
+        moodStart = time
+        if window?.isVisible == true { startAnimating() }
+    }
+
+    /// `already`: it starts with the act's face on, for when it only just shows up.
+    func play(_ act: SootyAct, already: Bool = false) {
+        let now = CACurrentMediaTime()
+        moves.play(act, over: mood, at: now)
+        guard isActing else { return }
+        if already {
+            _ = moves.step(to: now)
+            wear(wanted, at: -.infinity)
+            place(at: now)
+        }
+        startAnimating()
+    }
+
     private func face(at time: CFTimeInterval) -> SootyFace {
         let t = min(max((time - moodStart) / Sooty.moodDuration, 0), 1)
-        return t >= 1 || GrokBotGlobe.reduceMotion ? mood.face : fromFace.mixed(with: mood.face, CGFloat(t * t * (3 - 2 * t)))
+        return t >= 1 || GrokBotGlobe.reduceMotion ? worn.face : fromFace.mixed(with: worn.face, CGFloat(t * t * (3 - 2 * t)))
     }
 
     private func hop(at time: CFTimeInterval) -> CGFloat {
-        guard mood == .surprised, time < moodStart + Sooty.hopDuration, !GrokBotGlobe.reduceMotion else { return 0 }
+        guard worn == .surprised, time < moodStart + Sooty.hopDuration, !GrokBotGlobe.reduceMotion else { return 0 }
         return CGFloat(sin(Double.pi * max(0, time - moodStart) / Sooty.hopDuration)) * 8 * Sooty.unit
     }
 
     /// Faces straight ahead, neither breathing in nor out.
-    func rest() {
+    func rest(_ lean: SootyLean? = nil, calling: Bool = false) {
         yaw = GrokBotSpring()
         pitch = GrokBotSpring()
+        sway = SootySway()
+        sway.lean = lean
+        while !sway.isStill { sway.step(1 / 30) }
+        self.calling = calling
+        phones = calling ? 1 : 0
         place(at: 0)
     }
 
@@ -1510,6 +1808,13 @@ private final class GrokBotButtonView: NSView {
         let now = CACurrentMediaTime()
         let dt = GrokBotGlobe.clampDt(CGFloat(now - lastTick))
         lastTick = now
+        if moves.step(to: now) { blink(duration: GrokBotFollow.idleBlinkDuration) }
+        sway.step(dt)
+        let goal: CGFloat = calling && now >= phonesAt ? 1 : 0
+        phones += (goal - phones) * (GrokBotGlobe.reduceMotion ? 1 : 1 - exp(-dt * 13))
+        if abs(goal - phones) < 0.004 { phones = goal }
+        wear(wanted, at: now)
+        let ahead = moves.act?.facing == true, targetYaw = ahead ? 0 : targetYaw, targetPitch = ahead ? 0 : targetPitch
         yaw.step(toward: targetYaw, dt: dt)
         pitch.step(toward: targetPitch, dt: dt)
         if now >= glideUntil {
@@ -1520,7 +1825,7 @@ private final class GrokBotButtonView: NSView {
                 glideY = 0
             }
         }
-        if glideX == 0, glideY == 0, now > moodStart + Sooty.hopDuration,
+        if glideX == 0, glideY == 0, now > moodStart + Sooty.hopDuration, moves.isStill(at: now), sway.isStill, phones == (calling ? 1 : 0),
            yaw.isSettled(at: targetYaw), pitch.isSettled(at: targetPitch) {
             yaw = GrokBotSpring(value: targetYaw)
             pitch = GrokBotSpring(value: targetPitch)
@@ -1538,11 +1843,13 @@ private final class GrokBotButtonView: NSView {
         let breath = GrokBotGlobe.idleBreath(at: time)
         let squash = GrokBotGlobe.squash(yawVelocity: yaw.velocity, pitchVelocity: pitch.velocity,
                                          glideX: glideX, glideY: glideY)
-        let fitted = GrokBotGlobe.fittedMotion(hover: hovering, breath: breath.scale,
-                                               squashX: squash.x, squashY: squash.y, bob: breath.bob + hop(at: time))
-        let tilted = CATransform3DConcat(CATransform3DMakeRotation(-face.tilt * .pi / 180, 0, 0, 1),
+        let fitted = GrokBotGlobe.fittedMotion(hover: hovering, breath: breath.scale, squashX: squash.x * (1 + face.sag * 0.7),
+                                               squashY: squash.y * (1 - face.sag), bob: breath.bob + hop(at: time) - face.sag * 26)
+        // Squeezed along its own height, then tilted.
+        let thin = CATransform3DMakeScale(1 - sway.thin, 1 + sway.thin / 2, 1)
+        let tilted = CATransform3DConcat(CATransform3DConcat(thin, CATransform3DMakeRotation(-(face.tilt + sway.roll) * .pi / 180, 0, 0, 1)),
                                          CATransform3DMakeScale(fitted.sx, fitted.sy, 1))
-        return CATransform3DConcat(tilted, CATransform3DMakeTranslation(0, fitted.bob, 0))
+        return CATransform3DConcat(tilted, CATransform3DMakeTranslation(sway.at.x, fitted.bob + moves.rise(at: time) + sway.at.y, 0))
     }
 
     private func place(at time: CFTimeInterval) {
@@ -1557,11 +1864,19 @@ private final class GrokBotButtonView: NSView {
             layer.position = part.mid
             layer.cornerRadius = min(part.width, part.height) / 2
         }
+        for (i, part) in [parts.left, parts.right].enumerated() {
+            let drawn = face.eyes.drawn(part, right: i == 1)
+            faceLayers[i].isHidden = drawn != nil
+            if drawn != nil || eyeLayers[i].path != nil { eyeLayers[i].path = drawn }
+        }
         for (i, dot) in dotLayers.enumerated() {
             dot.opacity = dotOpacity(i, at: time)
             dot.transform = dotScale(i, at: time)
         }
-        strokesLayer.opacity = Float(face.strokes)
+        phonesLayer.isHidden = phones == 0
+        phonesLayer.opacity = Float(min(1, phones * 1.6))
+        phonesLayer.transform = CATransform3DMakeTranslation(0, 7 * (1 - phones), 0) // from just above, which is all the room there is
+        strokesLayer.opacity = Float(face.strokes * (1 - phones)) // they'd poke out from behind the headband
         let pop = 0.5 + 0.5 * face.strokes
         strokesLayer.transform = CATransform3DMakeScale(pop, pop, 1)
         CATransaction.commit()
@@ -1580,7 +1895,7 @@ private final class GrokBotButtonView: NSView {
     private func breathe(from now: CFTimeInterval) {
         guard !GrokBotGlobe.reduceMotion else { return }
         loop(bodyLayer, "transform", period: GrokBotGlobe.breathPeriod, from: now) { NSValue(caTransform3D: self.motion(at: $0)) }
-        guard mood == .thinking else { return }
+        guard worn == .thinking else { return }
         for (i, dot) in dotLayers.enumerated() {
             loop(dot, "opacity", period: Sooty.dotPeriod, from: now) { self.dotOpacity(i, at: $0) }
             loop(dot, "transform", period: Sooty.dotPeriod, from: now) { NSValue(caTransform3D: self.dotScale(i, at: $0)) }
@@ -1637,7 +1952,17 @@ private final class GrokBotButtonView: NSView {
         CATransaction.setDisableActions(true)
         coatLayer.contentsScale = scale
         coatLayer.contents = image.layerContents(forContentsScale: scale)
+        if calling {
+            phonesLayer.contentsScale = scale
+            phonesLayer.contents = NSImage(size: bounds.size, flipped: true) { rect in
+                guard let g = NSGraphicsContext.current?.cgContext else { return false }
+                g.translateBy(x: rect.midX, y: rect.midY)
+                SootyPhones.draw(in: g)
+                return true
+            }.layerContents(forContentsScale: scale)
+        }
         faceLayers.forEach { $0.backgroundColor = color.face.cgColor }
+        eyeLayers.forEach { $0.fillColor = color.face.cgColor }
         dotLayers.forEach { $0.backgroundColor = color.marks.cgColor }
         strokesLayer.strokeColor = color.marks.cgColor
         CATransaction.commit()
@@ -1837,6 +2162,32 @@ enum GrokBotSelfTest {
         check("topLeft", NSPoint(x: 2, y: 898))
         check("topRight", NSPoint(x: 1438, y: 898))
 
+        // Every distance: the exact gap in the open, and at every edge fully on screen without covering the pointer.
+        let gaps: [GrokBotDistance: CGFloat] = [.close: 12, .normal: 30, .far: 60, .farthest: 100]
+        for d in GrokBotDistance.allCases {
+            GrokBotSettings.d.set(d.rawValue, forKey: "grok.distance")
+            let open = GrokBotButton.circleFrame(cursor: mid, visible: visible)
+            let gapOK = open.minX - mid.x == gaps[d] && mid.y - open.maxY == gaps[d]
+            let edges = [2, 720, 1438].flatMap { x in [2, 450, 898].map { NSPoint(x: x, y: $0) } }
+            let edgesOK = edges.allSatisfy { c in
+                let r = GrokBotButton.circleFrame(cursor: c, visible: visible)
+                return visible.contains(r) && !r.insetBy(dx: -1, dy: -1).contains(c)
+            }
+            let rest = GrokBotButton.restDistance
+            func feels(_ at: CGFloat, _ was: SootyMood) -> SootyMood {
+                .resolve(pressed: false, thinking: false, distance: at, was: was, parked: rest)
+            }
+            let moodOK = feels(rest, .calm) == .calm && feels(rest, .curious) == .calm && feels(32, .calm) == .curious
+            log("distance \(d.rawValue) ok=\(gapOK && edgesOK && moodOK) gap=\(Int(open.minX - mid.x)) edges=\(edgesOK) mood=\(moodOK) rest=\(Int(rest))")
+        }
+        GrokBotSettings.d.set("sideways", forKey: "grok.distance")
+        let unknownOK = GrokBotSettings.distance == .normal
+        GrokBotSettings.d.removeObject(forKey: "grok.distance")
+        log("distance default ok=\(unknownOK && GrokBotSettings.distance == .normal && GrokBotButton.offset == 30)")
+        GrokBotSettings.d.set(GrokBotMovement.stagnant.rawValue, forKey: "grok.movement")
+        log("distance stagnant mood ok=\(GrokBotButton.restDistance == .infinity)")
+        GrokBotSettings.d.removeObject(forKey: "grok.movement")
+
         var m = GrokBotMachine()
         log("state start=\(m.phase.rawValue) visible=\(m.staysVisible)")
         m.enable()
@@ -1912,48 +2263,87 @@ enum GrokBotSelfTest {
 
         GrokBotSettings.d.set(GrokBotMovement.halfway.rawValue, forKey: "grok.movement")
         GrokBotSettings.d.set(1.0, forKey: "grok.delay")
-        let menu = GrokBotButton.makeContextMenu()
+        GrokBotSettings.d.set(GrokBotDistance.far.rawValue, forKey: "grok.distance")
+        let menu = GrokBotButton.makeContextMenu(available: [.grokBot])
         let items = menu.items
         func title(_ i: Int) -> String { items.indices.contains(i) ? items[i].title : "<missing>" }
         func isSep(_ i: Int) -> Bool { items.indices.contains(i) && items[i].isSeparatorItem }
-        let slotsOK = items.count == 11
-            && title(0) == "Point and Chat..."
+        let slotsOK = items.count == 12
+            && title(0) == "Point and Chat"
             && isSep(1)
             && title(2) == "Movement" && items[2].submenu != nil
-            && title(3) == "Follow Delay" && items[3].submenu != nil
-            && title(4) == "Color" && items[4].submenu != nil
-            && isSep(5)
-            && title(6) == "Open Grok Bot"
-            && title(7) == "Settings..."
-            && title(8) == "Hide from Desktop"
-            && isSep(9)
-            && title(10) == "Quit Glint"
+            && title(3) == "Distance" && items[3].submenu != nil
+            && title(4) == "Follow Delay" && items[4].submenu != nil
+            && title(5) == "Color" && items[5].submenu != nil
+            && isSep(6)
+            && title(7) == "Open Grok Bot"
+            && title(8) == "Settings..."
+            && title(9) == "Hide from Desktop"
+            && isSep(10)
+            && title(11) == "Quit Glint"
         let movementItems = items.indices.contains(2) ? (items[2].submenu?.items ?? []) : []
         let movementTitles = movementItems.map(\.title)
         let movementOn = movementItems.filter { $0.state == .on }.map(\.title)
         let movementOK = movementTitles == ["Following", "Halfway", "Stagnant"] && movementOn == ["Halfway"]
-        let delayItems = items.indices.contains(3) ? (items[3].submenu?.items ?? []) : []
+        let distanceItems = items.indices.contains(3) ? (items[3].submenu?.items ?? []) : []
+        let distanceTitles = distanceItems.map(\.title)
+        let distanceOn = distanceItems.filter { $0.state == .on }.map(\.title)
+        let distanceOK = distanceTitles == ["Close", "Normal", "Far", "Farthest"] && distanceOn == ["Far"]
+        let delayItems = items.indices.contains(4) ? (items[4].submenu?.items ?? []) : []
         let delayTitles = delayItems.map(\.title)
         let delayOn = delayItems.filter { $0.state == .on }.map(\.title)
         let delayOK = delayTitles == GrokBotSettings.delayChoices.map(\.1) && delayOn == ["1.0 s"]
-        let colorItems = items.indices.contains(4) ? (items[4].submenu?.items ?? []) : []
+        let colorItems = items.indices.contains(5) ? (items[5].submenu?.items ?? []) : []
         let colorOK = colorItems.map(\.title) == ["Cream", "Black", "Amber", "Sky"]
             && colorItems.filter { $0.state == .on }.map(\.title) == [GrokBotSettings.defaultColor.title]
             && colorItems.allSatisfy { $0.image != nil }
         let live = GrokBotSettings.shortcut
         let point = items.first
         let badge = point.map { GrokBotButton.menuShortcutBadge($0) } ?? ""
-        let shortcutOK = point?.title == "Point and Chat..." && badge == live.display
-        let settingsKeyOK = items.indices.contains(7)
-            && items[7].keyEquivalent == ","
-            && items[7].keyEquivalentModifierMask == .command
-        let menuOK = slotsOK && movementOK && delayOK && colorOK && shortcutOK && settingsKeyOK
+        let shortcutOK = point?.title == "Point and Chat" && badge == live.display
+        let settingsKeyOK = items.indices.contains(8)
+            && items[8].keyEquivalent == ","
+            && items[8].keyEquivalentModifierMask == .command
+        // Picking one from the menu is what saves it.
+        if let close = distanceItems.first { GrokBotContextMenu.shared.setDistance(close) }
+        let distancePickOK = GrokBotSettings.distance == .close
+        GrokBotSettings.d.removeObject(forKey: "grok.distance")
+        let menuOK = slotsOK && movementOK && distanceOK && distancePickOK && delayOK && colorOK && shortcutOK && settingsKeyOK
         log("menu slots=\(items.count) titles=\(items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: "|")) slotsOK=\(slotsOK)")
         log("menu movement=\(movementTitles.joined(separator: ",")) on=\(movementOn.joined(separator: ",")) ok=\(movementOK)")
+        log("menu distance=\(distanceTitles.joined(separator: ",")) on=\(distanceOn.joined(separator: ",")) ok=\(distanceOK) pick ok=\(distancePickOK)")
         log("menu delay=\(delayTitles.joined(separator: ",")) on=\(delayOn.joined(separator: ",")) ok=\(delayOK)")
         log("menu color=\(colorItems.map(\.title).joined(separator: ",")) ok=\(colorOK)")
         log("menu shortcut live=\(live.display) badge=\(badge) ok=\(shortcutOK) settingsComma=\(settingsKeyOK)")
         log("menu structure ok=\(menuOK)")
+
+        // Who sits at the top, who is checked under Click Starts, and what is left out, for every mix of
+        // installed assistants. nil means there is nothing to choose between, so no Click Starts.
+        let g = "Point and Chat", y = "Skydive"
+        let mixes: [(name: String, available: [Assistant], saved: Assistant, top: [String], choices: [String]?, on: String)] = [
+            ("grok", [.grokBot], .grokBot, [g], nil, ""),
+            ("skydive", [.skydive], .grokBot, [y], nil, ""),
+            ("none", [], .grokBot, [], nil, ""),
+            ("grok+skydive", [.grokBot, .skydive], .grokBot, [y], [g, y], g),
+            ("grok+skydive, skydive first", [.grokBot, .skydive], .skydive, [g], [g, y], y),
+        ]
+        for mix in mixes {
+            GrokBotSettings.d.set(mix.saved.rawValue, forKey: "grok.assistant")
+            let items = GrokBotButton.makeContextMenu(available: mix.available).items
+            let titles = items.map { $0.isSeparatorItem ? "-" : $0.title }
+            let want = mix.top + (mix.top.isEmpty ? [] : ["-"]) + (mix.choices == nil ? [] : ["Click Starts"])
+                + ["Movement", "Distance", "Follow Delay", "Color", "-"] + (mix.available.contains(.grokBot) ? ["Open Grok Bot"] : [])
+                + ["Settings...", "Hide from Desktop", "-", "Quit Glint"]
+            let choices = items.first { $0.title == "Click Starts" }?.submenu?.items
+            let on = choices?.filter { $0.state == .on }.map(\.title) ?? []
+            // Only Point and Chat has a shortcut to show, and it shows it wherever it is listed.
+            let badges = items.prefix(mix.top.count).allSatisfy {
+                $0.title == g ? GrokBotButton.menuShortcutBadge($0) == live.display : $0.keyEquivalent.isEmpty
+            }
+            let ok = titles == want && choices?.map(\.title) == mix.choices && on == (mix.on.isEmpty ? [] : [mix.on]) && badges
+            log("menu mix \(mix.name) ok=\(ok) titles=\(titles.joined(separator: "|")) on=\(on.joined(separator: ",")) badges=\(badges)")
+        }
+        GrokBotSettings.d.removeObject(forKey: "grok.assistant")
 
         let middle = NSPoint.zero, maxLook = GrokBotGlobe.maxLook
         for mood in SootyMood.allCases {
@@ -2042,7 +2432,7 @@ enum GrokBotSelfTest {
         let fittedOK = fittedExtent <= GrokBotGlobe.radius + 16 - 0.3
         log("globe pad fit=\(fittedOK) extent=\(String(format: "%.2f", fittedExtent)) limit=\(String(format: "%.2f", GrokBotGlobe.radius + 16))")
         Task { @MainActor in
-            await onScreen(log)
+            if !CommandLine.arguments.contains("--off-screen") { await onScreen(log) }
             GrokBotButton.stop()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             NSApp.terminate(nil)
@@ -2093,8 +2483,32 @@ enum GrokBotSelfTest {
             let crossed = GrokBotButton.circleOnScreen()
             log("on screen \(mode.rawValue) cross ok=\(GrokBotButton.isVisible && (mode == .stagnant ? crossed == after : crossed != after))")
         }
+        for mode in GrokBotMovement.allCases {
+            GrokBotButton.stop()
+            GrokBotSettings.d.removeObject(forKey: "grok.distance")
+            GrokBotSettings.d.set(mode.rawValue, forKey: "grok.movement")
+            GrokBotSettings.pinnedOrigin = nil
+            let at = point(0.4, 0.5)
+            GrokBotButton.test = GrokBotTestInput(pointer: at)
+            GrokBotButton.start()
+            await wait(0.3)
+            let home = GrokBotButton.circleOnScreen()
+            var seen: [String] = [], ok = home != nil
+            for d in [GrokBotDistance.close, .far, .farthest, .normal] {
+                GrokBotSettings.distance = d
+                await wait(0.2)
+                guard let c = GrokBotButton.circleOnScreen() else { ok = false; continue }
+                let gap = c.minX - at.x, drop = at.y - c.maxY
+                ok = ok && GrokBotButton.mood == .calm
+                    && (mode == .stagnant ? c == home : abs(gap - d.points) < 0.5 && abs(drop - d.points) < 0.5)
+                seen.append("\(d.rawValue):\(Int(gap)):\(GrokBotButton.mood?.rawValue ?? "none")")
+            }
+            log("on screen \(mode.rawValue) distance ok=\(ok) \(seen.joined(separator: " "))")
+        }
+        GrokBotSettings.d.removeObject(forKey: "grok.distance")
         GrokBotButton.stop()
         GrokBotSettings.d.set(GrokBotMovement.stagnant.rawValue, forKey: "grok.movement")
+        GrokBotSettings.pinnedOrigin = nil
         GrokBotButton.test = GrokBotTestInput(pointer: point(0.2, 0.5))
         GrokBotButton.start()
         await wait(0.5)
@@ -2112,6 +2526,43 @@ enum GrokBotSelfTest {
         let settled = GrokBotButton.mood
         let moods = [first, close, clicked, returned, settled].map { $0?.rawValue ?? "none" }
         log("on screen moods ok=\(moods == ["calm", "curious", "surprised", "thinking", "calm"]) \(moods.joined(separator: " > "))")
+
+        // One click starts one thing: the default, or whatever the menu picked.
+        func menuItem(_ title: String, in items: [NSMenuItem]? = nil) -> NSMenuItem? {
+            (items ?? GrokBotButton.makeContextMenu().items).first { $0.title == title }
+        }
+        func pick(_ item: NSMenuItem?) { if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) } }
+        func started() -> [Assistant] { GrokBotButton.test?.started ?? [] }
+        GrokBotButton.test?.available = [.grokBot, .skydive]
+        GrokBotButton.test?.started = []
+        let tipBefore = GrokBotButton.tip ?? ""
+        pick(menuItem("Skydive", in: menuItem("Click Starts")?.submenu?.items))
+        let tipAfter = GrokBotButton.tip ?? ""
+        log("on screen click starts pick ok=\(GrokBotSettings.assistant == .skydive && started().isEmpty) tip ok=\(tipBefore.hasPrefix("Point and Chat  ") && tipAfter == "Skydive")")
+        GrokBotButton.trigger()
+        await wait(0.2)
+        GrokBotButton.trigger()
+        await wait(0.2)
+        log("on screen double-click starts once ok=\(started() == [.skydive]) started=\(started().map(\.rawValue))")
+        await wait(1.4)
+        GrokBotButton.test?.started = []
+        pick(menuItem("Point and Chat"))
+        await wait(0.2)
+        log("on screen menu starts the other ok=\(started() == [.grokBot] && GrokBotSettings.assistant == .skydive) started=\(started().map(\.rawValue))")
+        await wait(1.4)
+        GrokBotButton.test?.started = []
+        GrokBotButton.test?.available = [.grokBot]
+        GrokBotButton.trigger()
+        await wait(0.2)
+        log("on screen missing default ok=\(started() == [.grokBot] && GrokBotSettings.assistant == .skydive) started=\(started().map(\.rawValue))")
+        await wait(1.4)
+        GrokBotButton.test?.started = []
+        GrokBotButton.test?.available = []
+        GrokBotButton.trigger()
+        await wait(0.5)
+        log("on screen nothing installed ok=\(started().isEmpty && GrokBotButton.test?.said.count == 1 && GrokBotButton.isVisible) said=\(GrokBotButton.test?.said ?? [])")
+        GrokBotSettings.d.removeObject(forKey: "grok.assistant")
+        GrokBotButton.test?.available = [.grokBot]
 
         for still in [false, true] {
             GrokBotGlobe.forcedReduceMotion = still
@@ -2201,7 +2652,7 @@ enum GrokBotDemo {
         let area = NSRect(x: 0, y: 0, width: 640, height: 400), fps = 20.0, seconds = 10.6
         let a = NSPoint(x: 120, y: 290), b = NSPoint(x: 420, y: 330), c = NSPoint(x: 250, y: 170)
         func spot(_ p: NSPoint) -> NSPoint {
-            let r = GrokBotButton.circleFrame(cursor: p, visible: area)
+            let r = GrokBotButton.circleFrame(cursor: p, visible: area, offset: GrokBotDistance.normal.points)
             return NSPoint(x: r.midX, y: r.midY)
         }
         func mix(_ p: NSPoint, _ q: NSPoint, _ t: Double) -> NSPoint {
