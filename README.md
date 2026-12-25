@@ -80,7 +80,7 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 <br>
 
-## 🤖 New in 0.2.9: Grok Bot, one click away
+## 🤖 New in 0.2.10: Grok Bot, one click away
 
 <table>
   <tr>

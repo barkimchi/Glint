@@ -279,7 +279,7 @@ enum GrokBotMovement: String, CaseIterable, Identifiable {
 
 enum GrokBotHalf: String { case left, right }
 
-/// Where the globe last parked: display identity plus left/right half of that display.
+/// Where the button last parked: display identity plus left/right half of that display.
 struct GrokBotAnchor: Equatable {
     var display: String
     var half: GrokBotHalf
@@ -333,7 +333,7 @@ enum GrokBotFollow {
         unit >= 0 && unit < doubleBlinkChance
     }
 
-    /// Idle blinks run only while the globe is on screen and the user is not busy with it.
+    /// Idle blinks run only while the button is on screen and the user is not busy with it.
     static func shouldScheduleBlink(visible: Bool, busy: Bool, dragging: Bool, clicking: Bool, menuOpen: Bool = false) -> Bool {
         visible && !busy && !dragging && !clicking && !menuOpen
     }
@@ -588,11 +588,11 @@ enum GrokBotButton {
     static var mood: SootyMood? { view?.mood }
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
     static var isClickingButton = false
-    /// True while the globe is being dragged, so idle blinks pause until the drop.
+    /// True while the button is being dragged, so idle blinks pause until the drop.
     static var isDraggingButton = false
-    /// True while the globe's right-click menu is tracking, so follow/hide stay paused.
+    /// True while the button's right-click menu is tracking, so follow/hide stay paused.
     static var isMenuOpen = false
-    /// Movement picked from the menu applies after the menu closes, so the globe stays put.
+    /// Movement picked from the menu applies after the menu closes, so the button stays put.
     private static var applyMovementAfterMenu = false
 
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
@@ -948,7 +948,7 @@ enum GrokBotButton {
             handleMove(mouse)
         }
         // A click on the button holds the mouse button down; never hide or treat that as busy.
-        // The context menu also keeps the globe still until it closes.
+        // The context menu also keeps the button still until it closes.
         if isClickingButton || isMenuOpen || pointerOnButton(mouse) { return }
         if glintBusy {
             if !glintHolding {
@@ -1021,7 +1021,7 @@ enum GrokBotButton {
         p.setFrame(panelFrame(for: NSRect(origin: origin, size: NSSize(width: size, height: size))), display: true)
     }
 
-    /// Drop the globe where the drag ended. Stagnant persists the spot; Halfway re-anchors
+    /// Drop the button where the drag ended. Stagnant persists the spot; Halfway re-anchors
     /// to the dropped display and half; Following stays until the next move and pause.
     @discardableResult
     static func finishDrag() -> Bool {
@@ -1126,7 +1126,7 @@ enum GrokBotButton {
         })
     }
 
-    /// Return after a click or after Glint was busy. Where the mode keeps the globe parked it fades back
+    /// Return after a click or after Glint was busy. Where the mode keeps the button parked it fades back
     /// in on the same spot; otherwise it shows up beside the pointer.
     private static func comeBack(at mouse: NSPoint) {
         guard GrokBotSettings.enabled, !glintBusy, let p = panel, let screen = screen(for: mouse) else { return }
@@ -1180,7 +1180,7 @@ enum GrokBotButton {
         blinkWork = nil
     }
 
-    /// One-shot idle blink. Reschedules itself only while the globe stays visible.
+    /// One-shot idle blink. Reschedules itself only while the button stays visible.
     private static func scheduleBlink() {
         cancelBlink()
         guard !GrokBotGlobe.reduceMotion, GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
@@ -1309,7 +1309,7 @@ enum GrokBotButton {
     }
 }
 
-/// Actions and open/close tracking for the globe's right-click menu.
+/// Actions and open/close tracking for the button's right-click menu.
 @MainActor
 final class GrokBotContextMenu: NSObject, NSMenuDelegate {
     static let shared = GrokBotContextMenu()

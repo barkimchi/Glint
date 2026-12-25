@@ -160,6 +160,11 @@ struct WhatsNew {
 
     /// Notes per version. Add an entry when a release has something worth showing; versions without one stay quiet.
     static let notes: [String: WhatsNew] = [
+        "0.2.10": WhatsNew(headline: "The Grok Bot button has a face", features: [
+            Feature(title: "A character by your pointer", body: "If you have Grok Bot, it floats near your pointer. Click it to open Point and Chat. It gets curious when you come close and thinks after a click.", media: "sooty:mood"),
+            Feature(title: "Pick a color", body: "Cream, black, amber or sky. Right-click it, or go to Settings > Grok Bot.", media: "sooty:colors"),
+            Feature(title: "Put it where you like", body: "Drag it anywhere. Right-click it to choose how it follows you, or to hide it.", media: "sf:hand.draw.fill"),
+        ]),
         "0.2.9": WhatsNew(headline: "Grok Bot, one click away", features: [
             Feature(title: "Grok Bot button", body: "If you have Grok Bot, a small globe now floats near your pointer. Click it to open Point and Chat with the shortcut you already use.", media: "sf:pause.circle.fill"),
             Feature(title: "Put it where you like", body: "Drag it anywhere. Right-click it to choose whether it follows you, keeps to one half of the screen, or stays put.", media: "sf:hand.draw.fill"),
@@ -244,6 +249,18 @@ private struct BundleMedia: NSViewRepresentable {
             v.image = NSImage(systemSymbolName: String(name.dropFirst(3)), accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
             v.contentTintColor = NSColor(srgbRed: 1, green: 0.698, blue: 0.102, alpha: 1)
+            v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
+            return v
+        }
+        if name.hasPrefix("sooty:") { // the Grok Bot button itself: one mood, or every color
+            let stills = name.hasSuffix("colors") ? SootyColor.allCases.map { GrokBotButton.still($0, size: 28) }
+                : [GrokBotButton.still(.amber, mood: .curious, size: 62)]
+            let side = stills[0].size.width, step = side + 4
+            v.imageScaling = .scaleNone
+            v.image = NSImage(size: NSSize(width: step * CGFloat(stills.count) - 4, height: side), flipped: false) { _ in
+                for (i, still) in stills.enumerated() { still.draw(in: NSRect(x: step * CGFloat(i), y: 0, width: side, height: side)) }
+                return true
+            }
             v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
             return v
         }
