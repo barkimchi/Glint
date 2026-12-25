@@ -261,5 +261,17 @@
                  length="2270796"
                  type="application/octet-stream" />
     </item>
+    <item>
+      <title>Glint 0.2.10</title>
+      <link>https://github.com/barkimchi/glint-app/releases/tag/v0.2.10</link>
+      <sparkle:version>20</sparkle:version>
+      <sparkle:shortVersionString>0.2.10</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/barkimchi/glint-app/releases/tag/v0.2.10</sparkle:releaseNotesLink>
+      <pubDate>Fri, 25 Dec 2026 01:20:22 +0000</pubDate>
+      <enclosure url="https://github.com/barkimchi/glint-app/releases/download/v0.2.10/Glint.zip"
+                 sparkle:edSignature="d3Dlx7/xN3dddMCxgduuUye3r5eE+ohKjlBeZ78E/x1S3FwShDB6mGYpenj3XGaAe37pEEa4qw00GZ5Md4jSCQ=="
+                 length="2306815"
+                 type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
