@@ -160,6 +160,11 @@ struct WhatsNew {
 
     /// Notes per version. Add an entry when a release has something worth showing; versions without one stay quiet.
     static let notes: [String: WhatsNew] = [
+        "0.3.0": WhatsNew(headline: "Sooty notices more", features: [
+            Feature(title: "Good company", body: "It smiles when you come close, squints after a screenshot, leans away from a window you drag past, and wears headphones on a call.", media: "sooty:call"),
+            Feature(title: "Pick what a click starts", body: "Grok Bot's Point and Chat, or Skydive in the ChatGPT app. Right-click Sooty and choose Click Starts.", media: "sf:cursorarrow.click.2"),
+            Feature(title: "Closer or farther", body: "Four distances from your pointer. Right-click Sooty, or go to Settings > Sooty.", media: "sf:arrow.left.and.right"),
+        ]),
         "0.2.10": WhatsNew(headline: "The Grok Bot button has a face", features: [
             Feature(title: "A character by your pointer", body: "If you have Grok Bot, it floats near your pointer. Click it to open Point and Chat. It gets curious when you come close and thinks after a click.", media: "sooty:mood"),
             Feature(title: "Pick a color", body: "Cream, black, amber or sky. Right-click it, or go to Settings > Grok Bot.", media: "sooty:colors"),
@@ -249,6 +254,12 @@ private struct BundleMedia: NSViewRepresentable {
             v.image = NSImage(systemSymbolName: String(name.dropFirst(3)), accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
             v.contentTintColor = NSColor(srgbRed: 1, green: 0.698, blue: 0.102, alpha: 1)
+            v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
+            return v
+        }
+        if name == "sooty:call" { // the whole window, because the headphones are wider than Sooty
+            v.imageScaling = .scaleNone
+            v.image = GrokBotButton.whole(.amber, mood: .pleased, calling: true)
             v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
             return v
         }
