@@ -292,6 +292,7 @@ struct SettingsView: View {
     @State private var grokOn = GrokBotSettings.enabled
     @State private var grokDelay = GrokBotSettings.delay
     @State private var grokMovement = GrokBotSettings.movement
+    @State private var grokColor = GrokBotSettings.color
     @State private var grokShortcut = GrokBotSettings.shortcut
     @State private var grokSource = GrokBotSettings.resolvedShortcut().source
     @State private var grokManual = GrokBotSettings.hasManualShortcut
@@ -353,6 +354,23 @@ struct SettingsView: View {
                                 Picker("", selection: $grokDelay) { ForEach(GrokBotSettings.delayChoices, id: \.0) { Text($0.1).tag($0.0) } }
                                     .labelsHidden().frame(width: 120)
                                     .onChange(of: grokDelay) { _, v in GrokBotSettings.delay = v }
+                            }
+                        }
+                        GridRow {
+                            Text("Color")
+                            HStack(spacing: 6) {
+                                ForEach(SootyColor.allCases) { color in
+                                    Button { grokColor = color; GrokBotSettings.color = color } label: {
+                                        Image(nsImage: GrokBotButton.still(color, size: 38))
+                                            .padding(4)
+                                            .background(RoundedRectangle(cornerRadius: 10).fill(.primary.opacity(grokColor == color ? 0.12 : 0)))
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(color.title)
+                                    .accessibilityLabel(color.title)
+                                    .accessibilityAddTraits(grokColor == color ? .isSelected : [])
+                                }
                             }
                         }
                         GridRow {
@@ -530,7 +548,7 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
-        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; refreshGrokShortcut() }
+        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; grokColor = GrokBotSettings.color; refreshGrokShortcut() }
     }
 
     private var trackpadSummary: String {
