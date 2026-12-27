@@ -12,8 +12,10 @@ enum SootySelfTest {
         UserDefaults.standard.removePersistentDomain(forName: suite)
         GrokBotSettings.d = UserDefaults(suiteName: suite)!
         faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades(); leaves()
-        if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures) }
+        if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures); noteSheet(pictures) }
+        notes()
         Task { @MainActor in
+            await reading()
             // `--off-screen` in front of the flag leaves out what shows on the screen, for while that's being recorded.
             if !CommandLine.arguments.contains("--off-screen") { await onScreen() }
             UserDefaults.standard.removePersistentDomain(forName: suite)
@@ -632,6 +634,252 @@ enum SootySelfTest {
         log("on screen stays under the pointer, and switching it on or picking a movement shows it ok=\(onIt && restarted && GrokBotButton.isVisible) onIt=\(onIt) restarted=\(restarted)")
         GrokBotButton.test?.presentation = []
         GrokBotButton.stop()
+
+        await onScreenNotes()
+    }
+
+    /// The offer after a screenshot, with a real reading of a made-up picture.
+    private static func onScreenNotes() async {
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        guard let f = NSScreen.main?.visibleFrame else { return }
+        GrokBotSettings.movement = .stagnant
+        GrokBotSettings.pinnedOrigin = NSPoint(x: f.midX, y: f.midY)
+        let away = NSPoint(x: f.minX + 60, y: f.minY + 60)
+        GrokBotButton.test = GrokBotTestInput(pointer: away, available: [.skydive])
+        GrokBotButton.start()
+        await wait(0.8)
+        let words = pictures()[0].image, photo = pictures()[4].image
+        /// An area screenshot: Glint is busy, the shot is taken, and Sooty comes back.
+        func shoot(_ image: CGImage) async {
+            GrokBotButton.test?.busy = true
+            await wait(0.3)
+            GrokBotButton.snapped(image)
+            GrokBotButton.test?.busy = false
+            await wait(1.5)
+        }
+        func shows() -> Bool { GrokBotButton.note?.text == "Copy its text" }
+
+        await shoot(words)
+        let offered = shows() && GrokBotButton.test?.copied.isEmpty == true
+        let beside = GrokBotButton.noteFrame.map { n in GrokBotButton.circleOnScreen().map { !n.intersects($0) } == true } == true
+        GrokBotButton.pressNote()
+        await wait(0.3)
+        let copied = GrokBotButton.note?.text == "Copied" && GrokBotButton.test?.copied.first?.contains("harbour") == true && GrokBotButton.worn == .pleased
+        await wait(1.2)
+        log("on screen offers the text, copies it on a click, and goes ok=\(offered && beside && copied && GrokBotButton.note == nil) offered=\(offered) beside=\(beside) copied=\(copied)")
+
+        await shoot(photo)
+        log("on screen offers nothing for a photo ok=\(GrokBotButton.note == nil)")
+        await shoot(words)
+        await wait(3.5)
+        let there = shows()
+        await wait(2)
+        log("on screen a note left alone goes away ok=\(there && GrokBotButton.note == nil && GrokBotButton.test?.copied.count == 1)")
+
+        var gone: [Bool] = []
+        func leaves(_ what: () async -> Void) async {
+            await shoot(words)
+            let was = shows()
+            await what()
+            await wait(0.3)
+            gone.append(was && GrokBotButton.note == nil)
+        }
+        await leaves { GrokBotButton.test?.busy = true }
+        GrokBotButton.test?.busy = false
+        await leaves { GrokBotButton.test?.calling = true }
+        GrokBotButton.test?.calling = false
+        await leaves { GrokBotButton.test?.sinceKey = 0; await wait(1.8) }
+        GrokBotButton.test?.sinceKey = 1000
+        GrokBotButton.test?.pointer = NSPoint(x: away.x + 20, y: away.y)
+        await leaves { GrokBotButton.drag(to: NSPoint(x: f.midX + 40, y: f.midY + 40)); GrokBotButton.finishDrag() }
+        await leaves { GrokBotButton.menuOpened() }
+        GrokBotButton.menuClosed()
+        await leaves { GrokBotButton.stop() }
+        GrokBotButton.start()
+        await wait(0.5)
+        log("on screen the note leaves when Sooty hides, fades, is dragged, gets a call, a menu or is switched off ok=\(gone == Array(repeating: true, count: 6)) \(gone)")
+
+        GrokBotSettings.movement = .following
+        await wait(1.2)
+        await shoot(words)
+        let held = GrokBotButton.circleOnScreen()
+        GrokBotButton.test?.pointer = NSPoint(x: f.midX - 200, y: f.midY - 100)
+        await wait(1.5)
+        let still = shows() && GrokBotButton.circleOnScreen() == held
+        GrokBotButton.pressNote()
+        await wait(3)
+        log("on screen holds still while the note shows, and floats over afterwards ok=\(still && GrokBotButton.circleOnScreen() != held)")
+        GrokBotButton.stop()
+    }
+
+    // MARK: The note
+
+    private static func notes() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 875), pill = NSSize(width: 130, height: 32)
+        func circle(_ x: CGFloat, _ y: CGFloat) -> NSRect { NSRect(x: x, y: y, width: 57, height: 57) }
+        func at(_ c: NSRect, in v: NSRect = screen, _ size: NSSize = pill) -> NSRect { SootyNote.frame(size, beside: c, in: v) }
+        let c = circle(500, 400), right = at(c)
+        log("the note sits right of Sooty, level with it ok=\(right.minX == c.maxX + 8 && right.midY == c.midY && right.size == pill)")
+        let edge = circle(1370, 400), left = at(edge)
+        log("left when there's no room ok=\(left.maxX == edge.minX - 8 && left.midY == edge.midY)")
+        let narrow = NSRect(x: 0, y: 0, width: 200, height: 875), low = circle(70, 100), above = at(low, in: narrow)
+        log("above when neither side fits ok=\(above.minY == low.maxY + 8 && above.midX == low.midX)")
+        let high = circle(70, 810), below = at(high, in: narrow)
+        log("below when there's no room above either ok=\(below.maxY == high.minY - 8 && below.midX == high.midX)")
+        let second = NSRect(x: -1920, y: -200, width: 1920, height: 1055)
+        var corners: [Bool] = []
+        for v in [screen, second, narrow] {
+            for x in [0, 1] as [CGFloat] {
+                for y in [0, 1] as [CGFloat] {
+                    let spot = circle(v.minX + (v.width - 57) * x, v.minY + (v.height - 57) * y)
+                    let r = at(spot, in: v)
+                    corners.append(!r.isEmpty && v.contains(r))
+                }
+            }
+        }
+        log("always on the screen ok=\(corners.allSatisfy { $0 })")
+
+        // The offer waits for both the reading and Sooty, and not for long.
+        var o = SootyOffer()
+        let one = o.shot(at: 10)
+        let unread = o.take(at: 10.2, ready: true)
+        o.read(one, text: "words")
+        let unready = o.take(at: 10.5, ready: false)
+        let given = o.take(at: 11, ready: true), again = o.take(at: 11.1, ready: true)
+        log("offers once, when it's read and Sooty is ready ok=\(unread == nil && unready == nil && given == "words" && again == nil && !o.isWaiting)")
+        let two = o.shot(at: 20); o.read(two, text: "late")
+        log("nothing later than three seconds after the shot ok=\(o.take(at: 23.1, ready: true) == nil && !o.isWaiting)")
+        let slow = o.shot(at: 30); _ = o.take(at: 34, ready: true); o.read(slow, text: "slow")
+        log("nor when the reading takes too long ok=\(o.take(at: 34, ready: true) == nil && !o.isWaiting)")
+        let old = o.shot(at: 40), new = o.shot(at: 41)
+        o.read(old, text: "old")
+        let stale = o.take(at: 41.1, ready: true)
+        o.read(new, text: "new")
+        log("a newer screenshot replaces the older one ok=\(stale == nil && o.take(at: 41.2, ready: true) == "new")")
+        let photo = o.shot(at: 50); o.read(photo, text: nil)
+        let none = o.take(at: 50.1, ready: true) == nil && !o.isWaiting
+        let dropped = o.shot(at: 60); o.drop(); o.read(dropped, text: "gone")
+        log("nothing is kept for a picture without words, or once it's dropped ok=\(none && o.take(at: 60.1, ready: true) == nil && !o.isWaiting)")
+
+        /// `count` lines of `words` words, each this wide and tall.
+        func lines(_ count: Int, _ words: Int, _ w: CGFloat, _ h: CGFloat) -> [OCR.Line] {
+            (0..<count).map { i in OCR.Line(text: Array(repeating: "word", count: words).joined(separator: " "), box: CGRect(x: 0, y: CGFloat(i) * h, width: w, height: h)) }
+        }
+        log("ten words filling the picture are mostly words ok=\(SootyOffer.mostlyWords(lines(5, 2, 0.8, 0.1)))")
+        log("nine aren't, however big ok=\(!SootyOffer.mostlyWords(lines(9, 1, 1, 0.1)))")
+        log("small print on a big picture isn't ok=\(!SootyOffer.mostlyWords(lines(5, 2, 0.1, 0.02)))")
+
+        log("a picture under forty points tall isn't read ok=\(!SootyOffer.tallEnough(pixels: 79, scale: 2) && SootyOffer.tallEnough(pixels: 80, scale: 2) && SootyOffer.tallEnough(pixels: 40, scale: 1))")
+
+        // The note itself.
+        var clicks = 0
+        let offer = SootyNote(symbol: "doc.on.doc", text: "Copy its text", stays: 6, click: { clicks += 1; return SootyNote(symbol: "checkmark", text: "Copied", stays: 1.1) })
+        let view = SootyNoteView(offer), panel = SootyNotePanel(view)
+        var next: SootyNote?
+        view.onClick = { next = view.note.click?() }
+        let pressed = view.accessibilityPerformPress()
+        log("pressing it does what a click does, and says what's next ok=\(pressed && clicks == 1 && next?.text == "Copied" && next?.stays == 1.1)")
+        log("it's a button named by its words ok=\(view.isAccessibilityElement() && view.accessibilityRole() == .button && view.accessibilityLabel() == "Copy its text")")
+        log("the first click counts ok=\(view.acceptsFirstMouse(for: nil))")
+        log("never takes the keyboard or the front ok=\(!panel.canBecomeKey && !panel.canBecomeMain && panel.styleMask.contains(.nonactivatingPanel) && panel.level == .statusBar && !panel.hidesOnDeactivate)")
+        let size = view.pill, wider = SootyNoteView(SootyNote(symbol: "doc.on.doc", text: "Copy its text, all of it", stays: 6)).pill
+        log("one line, as wide as its words ok=\(size.height == 32 && size.width > 100 && size.width < 160 && wider.width > size.width && wider.height == 32) \(size)")
+        log("light and dark look different ok=\(noteShot(view, .aqua) != noteShot(view, .darkAqua) && noteShot(view, .aqua) != nil)")
+    }
+
+    private static func noteShot(_ view: NSView, _ look: NSAppearance.Name) -> Data? {
+        view.appearance = NSAppearance(named: look)
+        guard !view.bounds.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.tiffRepresentation
+    }
+
+    // MARK: Reading a screenshot
+
+    /// A made-up screenshot, drawn off the screen at two pixels to the point.
+    private static func picture(_ width: CGFloat, _ height: CGFloat, _ back: NSColor, _ draw: () -> Void) -> CGImage {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width) * 2, pixelsHigh: Int(height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        back.setFill(); NSRect(x: 0, y: 0, width: width, height: height).fill()
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage!
+    }
+
+    /// Writes `text` with its top this far down.
+    private static func write(_ text: String, _ x: CGFloat, _ down: CGFloat, in height: CGFloat, size: CGFloat = 15, _ color: NSColor = .black, mono: Bool = false) {
+        let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular) : NSFont.systemFont(ofSize: size)
+        (text as NSString).draw(at: NSPoint(x: x, y: height - down - size * 1.25), withAttributes: [.font: font, .foregroundColor: color])
+    }
+
+    private static func pictures() -> [(name: String, words: Bool, image: CGImage)] {
+        let paragraph = picture(560, 190, .white) {
+            for (i, line) in ["The harbour was quiet before the first ferry came in, and the", "gulls had the whole pier to themselves. A man in a green coat",
+                              "set out his chairs one at a time, wiping each with a cloth that", "had seen many mornings. By eight the smell of bread reached",
+                              "the water, and the clerks from the customs house began to", "queue, talking about the weather and the price of coal."].enumerated() {
+                write(line, 24, 20 + CGFloat(i) * 26, in: 190)
+            }
+        }
+        let code = picture(620, 360, NSColor(white: 0.12, alpha: 1)) {
+            for (i, line) in ["struct Ferry {", "    let name: String", "    var seats: Int = 40", "    var booked: [Passenger] = []", "",
+                              "    var isFull: Bool { booked.count >= seats }", "", "    mutating func board(_ rider: Passenger) -> Bool {",
+                              "        guard !isFull else { return false }", "        booked.append(rider)", "        return true", "    }", "}"].enumerated() {
+                write(line, 20, 16 + CGFloat(i) * 25, in: 360, size: 13, NSColor(white: 0.9, alpha: 1), mono: true)
+            }
+        }
+        let page = picture(900, 700, .white) {
+            write("Home    Timetable    Fares    Contact", 40, 24, in: 700)
+            write("Crossing the bay this winter", 40, 70, in: 700, size: 30)
+            NSGradient(starting: .systemTeal, ending: .systemIndigo)!.draw(in: NSRect(x: 40, y: 220, width: 820, height: 350), angle: 60)
+            for (i, line) in ["Boats leave every half hour from the north pier until the last light.", "Bicycles travel free, and dogs are welcome on the open deck.",
+                              "Buy a ticket on board or at the kiosk beside the clock tower."].enumerated() {
+                write(line, 40, 510 + CGFloat(i) * 26, in: 700)
+            }
+        }
+        let buttons = picture(760, 96, NSColor(white: 0.93, alpha: 1)) {
+            for (i, name) in ["New File", "Open Recent", "Save Draft", "Share Link", "Print View", "Get Info"].enumerated() {
+                NSColor.white.setFill(); NSBezierPath(roundedRect: NSRect(x: 16 + CGFloat(i) * 124, y: 30, width: 108, height: 36), xRadius: 8, yRadius: 8).fill()
+                write(name, 34 + CGFloat(i) * 124, 40, in: 96, size: 13)
+            }
+        }
+        let photo = picture(900, 640, .systemBlue) {
+            NSGradient(starting: .systemOrange, ending: .systemPurple)!.draw(in: NSRect(x: 0, y: 0, width: 900, height: 640), angle: 90)
+            NSColor.systemGreen.setFill(); NSBezierPath(ovalIn: NSRect(x: -120, y: -300, width: 700, height: 500)).fill()
+            NSColor.systemYellow.setFill(); NSBezierPath(ovalIn: NSRect(x: 640, y: 440, width: 130, height: 130)).fill()
+            for (name, x, y) in [("North Pier", 80.0, 90.0), ("Old Lighthouse", 610, 230), ("Fish Market", 300, 340), ("Ferry Stop", 120, 470), ("Coal Wharf", 640, 560)] {
+                write(name, x, y, in: 640, .white)
+            }
+        }
+        return [("a paragraph", true, paragraph), ("a code window", true, code), ("a web page with a picture", false, page), ("a row of buttons", false, buttons), ("a photo with labels", false, photo)]
+    }
+
+    private static func reading() async {
+        // A code in the picture comes first in the text, and is no line of it.
+        let coded = picture(500, 300, .white) {
+            let filter = CIFilter(name: "CIQRCodeGenerator")!
+            filter.setValue(Data("ferry-ticket-12".utf8), forKey: "inputMessage")
+            let small = filter.outputImage!.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+            NSImage(size: small.extent.size, flipped: false) { r in
+                NSGraphicsContext.current?.cgContext.draw(CIContext().createCGImage(small, from: small.extent)!, in: r); return true
+            }.draw(in: NSRect(x: 20, y: 60, width: 180, height: 180))
+            write("Show this at the gate", 230, 130, in: 300)
+        }
+        let both = await OCR.read(coded), plain = await OCR.recognize(coded)
+        log("a code comes first, then the lines ok=\(both.text == plain && both.text == "ferry-ticket-12\nShow this at the gate" && both.lines.map(\.text) == ["Show this at the gate"])")
+
+        for one in pictures() {
+            let read = await OCR.read(one.image)
+            let words = read.lines.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
+            let share = read.lines.reduce(0) { $0 + $1.box.width * $1.box.height }
+            let text = await OCR.recognize(one.image)
+            log("reads \(one.name) the same both ways ok=\(!read.text.isEmpty && read.text == text && read.lines.map(\.text).joined(separator: "\n") == read.text)")
+            // A web page can go either way, so it's only measured.
+            let right = one.name.contains("web") || SootyOffer.mostlyWords(read.lines) == one.words
+            log("\(one.name): \(one.words ? "" : "not ")mostly words ok=\(right) words=\(words) share=\(String(format: "%.3f", share))")
+        }
     }
 
     // MARK: Pictures
@@ -690,6 +938,33 @@ enum SootySelfTest {
                     GrokBotButton.whole(.amber, mood: .pleased, calling: true)]
         save(NSSize(width: step * 4 - 26, height: side * k), folder.appendingPathComponent("sooty.png")) {
             for (i, one) in four.enumerated() { one.draw(in: NSRect(x: step * CGFloat(i), y: 0, width: side * k, height: side * k)) }
+        }
+    }
+
+    /// The note beside Sooty, light and dark, on either side, offering and done.
+    private static func noteSheet(_ folder: URL) {
+        let cell = NSSize(width: 300, height: 120), side = GrokBotButton.panelSize
+        for (name, look, back) in [("light", NSAppearance.Name.aqua, NSColor(white: 0.9, alpha: 1)), ("dark", .darkAqua, NSColor(white: 0.14, alpha: 1))] {
+            let notes = [("doc.on.doc", "Copy its text"), ("checkmark", "Copied")]
+            save(NSSize(width: cell.width * 2, height: cell.height * 2), folder.appendingPathComponent("note-\(name).png")) {
+                back.setFill(); NSRect(x: 0, y: 0, width: cell.width * 2, height: cell.height * 2).fill()
+                for (row, one) in notes.enumerated() {
+                    for column in 0..<2 {
+                        let area = NSRect(x: cell.width * CGFloat(column), y: cell.height * CGFloat(1 - row), width: cell.width, height: cell.height)
+                        // In the right column Sooty is at the edge, so the note goes to its left.
+                        let x = column == 0 ? area.minX + 30 : area.maxX - 30 - GrokBotButton.size
+                        let circle = NSRect(x: x, y: area.midY - GrokBotButton.size / 2, width: GrokBotButton.size, height: GrokBotButton.size)
+                        GrokBotButton.whole(.amber, mood: row == 0 ? .calm : .pleased)
+                            .draw(in: NSRect(x: circle.midX - side / 2, y: circle.midY - side / 2, width: side, height: side))
+                        let view = SootyNoteView(SootyNote(symbol: one.0, text: one.1, stays: 6))
+                        view.appearance = NSAppearance(named: look)
+                        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        let at = SootyNote.frame(view.pill, beside: circle, in: area).insetBy(dx: -SootyNoteView.pad, dy: -SootyNoteView.pad)
+                        rep.draw(in: at, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    }
+                }
+            }
         }
     }
 

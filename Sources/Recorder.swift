@@ -200,8 +200,17 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 }
 
 enum OCR {
+    struct Line {
+        var text: String
+        /// Where it is, as a share of the picture's width and height.
+        var box: CGRect
+    }
+
     /// On-device text recognition (Vision). QR/barcode payloads come first if present.
-    static func recognize(_ img: CGImage) async -> String {
+    static func recognize(_ img: CGImage) async -> String { await read(img).text }
+
+    /// The lines of text in the picture and where they are, and all of it joined up as `recognize` gives it, in one pass.
+    static func read(_ img: CGImage) async -> (lines: [Line], text: String) {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let text = VNRecognizeTextRequest()
@@ -210,9 +219,9 @@ enum OCR {
                 text.automaticallyDetectsLanguage = true
                 let codes = VNDetectBarcodesRequest()
                 try? VNImageRequestHandler(cgImage: img).perform([text, codes])
-                let lines = (text.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let lines = (text.results ?? []).compactMap { r in r.topCandidates(1).first.map { Line(text: $0.string, box: r.boundingBox) } }
                 let payloads = (codes.results ?? []).compactMap(\.payloadStringValue)
-                cont.resume(returning: (payloads + lines).joined(separator: "\n"))
+                cont.resume(returning: (lines, (payloads + lines.map(\.text)).joined(separator: "\n")))
             }
         }
     }

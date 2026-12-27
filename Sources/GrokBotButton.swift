@@ -636,6 +636,8 @@ struct GrokBotTestInput {
     var presentation: NSApplication.PresentationOptions = []
     /// The connected screens, to pretend one was unplugged.
     var screens: [NSRect]?
+    /// What a click on a note would have copied.
+    var copied: [String] = []
 }
 
 @MainActor
@@ -707,8 +709,14 @@ enum GrokBotButton {
     static var phones: CGFloat { view?.phones ?? 0 }
     /// The eyes as last drawn.
     static var eyes: SootyEyes? { view?.eyes }
-    /// Glint took a screenshot.
-    static func snapped() { if !manners.isFaded { alone.snapped(at: clock) } }
+    /// Glint took a screenshot. With the picture, Sooty may offer its text.
+    static func snapped(_ img: CGImage? = nil) {
+        // The newest screenshot is the only one on offer.
+        dropNote()
+        offer.drop()
+        if !manners.isFaded { alone.snapped(at: clock) }
+        if let img { read(img) }
+    }
     private static var alone = SootyAlone()
     private static var clock: TimeInterval { Date().timeIntervalSinceReferenceDate + (test?.ahead ?? 0) }
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
@@ -858,6 +866,7 @@ enum GrokBotButton {
     }
 
     static func menuOpened() {
+        dropNote()
         isMenuOpen = true
         cancelBlink()
         idleWork?.cancel(); idleWork = nil
@@ -944,6 +953,8 @@ enum GrokBotButton {
         isMenuOpen = false
         applyMovementAfterMenu = false
         machine.disable()
+        dropNote()
+        offer.drop()
         calls.stop(); onCall = false; hearCall()
         thinkUntil = .distantPast
         hide(animated: false)
@@ -1064,6 +1075,7 @@ enum GrokBotButton {
             return
         }
         lastStart = ProcessInfo.processInfo.systemUptime
+        dropNote()
         Diag.log("grok: trigger() \(assistant.rawValue)")
         cancelBlink()
         view?.setMood(.surprised)
@@ -1132,6 +1144,104 @@ enum GrokBotButton {
         }
     }
 
+    // MARK: The note
+
+    private static var offer = SootyOffer()
+    /// The squints there had been when the screenshot on offer was taken.
+    private static var squintsThen = 0
+    private static var showing: (panel: SootyNotePanel, view: SootyNoteView, until: TimeInterval)?
+    /// The note that shows, and its card on the screen, for the self-test.
+    static var note: SootyNote? { showing?.view.note }
+    static var noteFrame: NSRect? { showing.map { $0.panel.frame.insetBy(dx: SootyNoteView.pad, dy: SootyNoteView.pad) } }
+    static func pressNote() { _ = showing?.view.accessibilityPerformPress() }
+
+    /// Reads a screenshot for an offer, only if Sooty could make one.
+    private static func read(_ img: CGImage) {
+        guard tick != nil, !manners.isFaded, !alone.calling,
+              SootyOffer.tallEnough(pixels: img.height, scale: Front.pointerScreen?.backingScaleFactor ?? 2) else { return }
+        squintsThen = alone.squints
+        let ticket = offer.shot(at: uptime)
+        Task {
+            let read = await OCR.read(img)
+            offer.read(ticket, text: SootyOffer.mostlyWords(read.lines) ? read.text : nil)
+        }
+    }
+
+    /// Nothing is in the way of a note.
+    private static var roomForNote: Bool {
+        isVisible && machine.staysVisible && !manners.isFaded && !alone.calling && !glintBusy
+            && !isClickingButton && !isDraggingButton && !isMenuOpen
+    }
+
+    /// Takes the note away when it's in the way or has had its time, and shows the offer once Sooty is back and squinting.
+    private static func mindNote() {
+        if let showing {
+            if !roomForNote { dropNote() } else if uptime >= showing.until { noteRanOut() }
+        } else if offer.isWaiting {
+            let ready = roomForNote && !isGliding && alone.squints > squintsThen
+            if let text = offer.take(at: uptime, ready: ready) { show(offering(text)) }
+        }
+    }
+
+    private static func offering(_ text: String) -> SootyNote {
+        SootyNote(symbol: "doc.on.doc", text: "Copy its text", stays: 6, click: {
+            copy(text)
+            view?.play(.near)
+            return SootyNote(symbol: "checkmark", text: "Copied", stays: 1.1)
+        })
+    }
+
+    private static func copy(_ text: String) {
+        if test != nil { test?.copied.append(text); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Shows a note beside Sooty. A new one rises into place, one that follows a click is just there.
+    private static func show(_ note: SootyNote, rising: Bool = true) {
+        dropNote()
+        guard let circle = circleOnScreen(), let screen = screen(for: NSPoint(x: circle.midX, y: circle.midY)) else { return }
+        let view = SootyNoteView(note), panel = SootyNotePanel(view)
+        view.onClick = { [weak view] in if let view { clicked(view) } }
+        let frame = SootyNote.frame(view.pill, beside: circle, in: screen.visibleFrame).insetBy(dx: -SootyNoteView.pad, dy: -SootyNoteView.pad)
+        showing = (panel, view, uptime + note.stays)
+        panel.alphaValue = rising ? 0 : 1
+        panel.setFrame(rising && !GrokBotGlobe.reduceMotion ? frame.offsetBy(dx: 0, dy: -5) : frame, display: true)
+        panel.orderFrontRegardless()
+        guard rising else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(frame, display: true)
+        }
+    }
+
+    private static func clicked(_ view: SootyNoteView) {
+        guard showing?.view === view, let click = view.note.click else { return }
+        if let next = click() { show(next, rising: false) } else { dropNote() }
+    }
+
+    private static func noteRanOut() {
+        guard let (panel, view, _) = showing else { return }
+        showing = nil
+        view.note.ranOut()
+        view.note.click = nil
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            panel.animator().alphaValue = 0
+        }, completionHandler: { MainActor.assumeIsolated { panel.orderOut(nil) } })
+    }
+
+    /// Gone at once, and what a click would have used is forgotten with it.
+    static func dropNote() {
+        guard let (panel, view, _) = showing else { return }
+        showing = nil
+        view.note.click = nil
+        panel.orderOut(nil)
+    }
+
     // MARK: Follow
 
     private static func pulse() {
@@ -1157,6 +1267,7 @@ enum GrokBotButton {
             drag = SootyDrag(); view?.lean(nil)
             if stopsAnimating(orderedIn: panel?.isVisible == true, staysVisible: machine.staysVisible) { view?.stopAnimating() }
         }
+        mindNote()
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
         if moved {
             lastMouse = mouse
@@ -1230,6 +1341,7 @@ enum GrokBotButton {
         guard let p = panel else { return }
         passThrough()
         if manners.isFaded {
+            dropNote()
             cancelBlink()
             view?.settleDown()
             fade(p, to: SootyManners.faded, over: SootyManners.fadeOut)
@@ -1264,6 +1376,7 @@ enum GrokBotButton {
         guard now != alone.calling else { return }
         alone.calling = now
         view?.calling = now
+        if now { dropNote() }
         if now, isVisible, !manners.isFaded { view?.lean(nil); view?.play(.call) }
     }
     private static let calls = CallWatch { onCall = $0 }
@@ -1379,6 +1492,7 @@ enum GrokBotButton {
 
     static func drag(to mouse: NSPoint) {
         guard let p = panel else { return }
+        dropNote()
         isDraggingButton = true
         cancelBlink()
         idleWork?.cancel(); idleWork = nil
@@ -1464,6 +1578,7 @@ enum GrokBotButton {
         machine.idleReady()
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
+        dropNote()
         stopGlide()
         let circle = GrokBotSettings.movement == .stagnant
             ? stagnantCircle(near: mouse)
@@ -1508,6 +1623,8 @@ enum GrokBotButton {
     /// After a pause, glide from the current frame to the new target beside the cursor.
     private static func glide(at mouse: NSPoint) {
         guard GrokBotSettings.enabled, !glintBusy, !isMenuOpen, !isClickingButton else { return }
+        // It holds still beside its note, so the note doesn't run away from the pointer.
+        if showing != nil { return }
         guard let screen = screen(for: mouse) else { return }
         if GrokBotSettings.movement == .stagnant {
             machine.idleReady()
@@ -1606,6 +1723,7 @@ enum GrokBotButton {
     }
 
     private static func hide(animated: Bool) {
+        dropNote()
         if isClickingButton || isMenuOpen { return }
         cancelBlink()
         guard let p = panel, p.isVisible else { return }
@@ -2179,6 +2297,7 @@ private final class GrokBotButtonView: NSView {
         dragStart = NSEvent.mouseLocation
         GrokBotButton.isClickingButton = true
         GrokBotButton.cancelBlinkFromView()
+        GrokBotButton.dropNote()
         setMood(.surprised)
         Diag.log("grok: mouseDown trusted=\(Access.trusted)")
     }

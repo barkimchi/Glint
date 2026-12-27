@@ -28,6 +28,8 @@ struct SootyAlone {
     private var touched: TimeInterval?
     /// A screenshot it hasn't squinted at yet, and the last one it did.
     private var shot: TimeInterval?, flashed: TimeInterval?
+    /// How many squints it has started.
+    private(set) var squints = 0
     /// The last time it made room for a window.
     private var leaned: TimeInterval?
     /// On a call it keeps to itself, and saves nothing up for afterwards.
@@ -64,7 +66,7 @@ struct SootyAlone {
         guard let then = shot else { return nil }
         shot = nil
         guard recent(then, within: 3, at: time) else { return nil }
-        defer { flashed = time }
+        defer { flashed = time; squints += 1 }
         return recent(flashed, within: Self.smileEvery, at: time) ? .flashAgain : .flash
     }
 
