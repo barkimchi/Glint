@@ -11,7 +11,7 @@ enum SootySelfTest {
     static func run(pictures: URL?) {
         UserDefaults.standard.removePersistentDomain(forName: suite)
         GrokBotSettings.d = UserDefaults(suiteName: suite)!
-        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls()
+        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades()
         if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures) }
         Task { @MainActor in
             // `--off-screen` in front of the flag leaves out what shows on the screen, for while that's being recorded.
@@ -252,6 +252,76 @@ enum SootySelfTest {
         log("no smile right after a drag, but later ok=\(soon.isEmpty && later.map(\.act) == [.near])")
     }
 
+    // MARK: While somebody types
+
+    /// Sooty's manners with twenty looks a second. `keys` are the moments a key goes down.
+    private struct Desk {
+        var m = SootyManners(), t: TimeInterval = 0, pointer = NSPoint.zero, free = true, asks = 0
+        private var pressed: TimeInterval = -1000, keys: [TimeInterval] = []
+        /// Seconds go by.
+        mutating func wait(_ seconds: TimeInterval) {
+            for _ in 0..<Int((seconds * 20).rounded()) {
+                t += 0.05
+                while let next = keys.first, next <= t + 0.001 { pressed = next; keys.removeFirst() }
+                m.pointer(pointer, at: t)
+                m.keys(at: t, free: free) { asks += 1; return t - pressed }
+            }
+        }
+        /// `count` keys, `every` seconds apart, and no longer than that.
+        mutating func type(_ count: Int, every: TimeInterval = 0.2) {
+            keys = (1...count).map { t + Double($0) * every }
+            wait(Double(count) * every)
+        }
+    }
+
+    private static func fades() {
+        /// The pointer has been lying still for a while.
+        func desk() -> Desk { var d = Desk(); d.wait(3); return d }
+        var d = desk()
+        d.type(4)
+        let early = d.m.isFaded
+        d.type(6)
+        log("fades once somebody is typing ok=\(!early && d.m.isFaded && d.m.isTyping(at: d.t))")
+        d.wait(30)
+        log("stays faded while they think ok=\(d.m.isFaded && !d.m.isTyping(at: d.t))")
+        d.pointer.x += 1; d.wait(0.5)
+        let jitter = d.m.isFaded
+        d.pointer.x += 1; d.wait(0.05)
+        log("back when the pointer moves, not for a jitter ok=\(jitter && !d.m.isFaded)")
+        d.type(10)
+        log("fades again the next time ok=\(d.m.isFaded)")
+        d.m.shown()
+        log("shown again for another reason, it's whole ok=\(!d.m.isFaded)")
+
+        let never = (1...3).map { n -> Bool in var d = desk(); d.type(n, every: 0.5); d.wait(0.3); let a = d.m.isFaded; d.wait(5); return !a && !d.m.isFaded }
+        log("one key, two or three never fade it ok=\(never == [true, true, true])")
+        d = desk(); d.type(8, every: 0.05); d.wait(3)
+        log("nor does a quick burst ok=\(!d.m.isFaded)")
+        d = desk(); d.type(8, every: 1.6)
+        log("nor keys far apart ok=\(!d.m.isFaded)")
+        d = desk(); d.type(8, every: 0.5)
+        log("slow typing counts ok=\(d.m.isFaded)")
+
+        d = desk()
+        for _ in 0..<20 { d.pointer.x += 3; d.type(1) }
+        let moving = d.m.isFaded
+        d.type(4); let soon = d.m.isFaded
+        d.type(3)
+        log("not while the pointer is moving, or just was ok=\(!moving && !soon && d.m.isFaded)")
+        d = desk(); d.free = false; d.type(15)
+        let held = d.m.isFaded
+        d.free = true; d.type(1)
+        log("not while it's held or its menu is open ok=\(!held && d.m.isFaded)")
+        d = desk(); d.asks = 0; d.type(20)
+        log("asks for the last key five times a second at most ok=\(d.asks > 0 && d.asks <= 21) \(d.asks) times in 4 s")
+
+        d = desk(); d.t = 5000; d.type(10); d.pointer.x = 40; d.wait(0.05)
+        d.t = 20
+        let stale = d.m.isTyping(at: d.t)
+        d.wait(1.5); d.type(10)
+        log("a clock set back doesn't strand it ok=\(!stale && d.m.isFaded)")
+    }
+
     // MARK: On a call
 
     private static func calls() {
@@ -399,6 +469,51 @@ enum SootySelfTest {
         await wait(0.9)
         log("on screen wears headphones on a call, and nothing sets it off ok=\(pleased && alone && GrokBotButton.phones == 0 && GrokBotButton.worn == .calm)")
         log("on screen is back with its eyes shut already ok=\(gone && early == .clench && GrokBotButton.worn == .calm)")
+
+        // Somebody types, with the pointer lying still.
+        func types(_ seconds: Double) async { GrokBotButton.test?.sinceKey = 0; await wait(seconds); GrokBotButton.test?.sinceKey = 1000 }
+        func faint() -> Bool { GrokBotButton.isFaded && GrokBotButton.isVisible && abs(GrokBotButton.alpha - SootyManners.faded) < 0.01 && GrokBotButton.passesClicks }
+        func whole() -> Bool { !GrokBotButton.isFaded && GrokBotButton.alpha == 1 && !GrokBotButton.passesClicks }
+        GrokBotButton.test?.pointer = away
+        await wait(1.3)
+        await types(1.8)
+        await wait(1)
+        let stays = faint()
+        GrokBotButton.snapped()
+        GrokBotButton.test?.calling = true
+        await wait(0.6)
+        let quiet = GrokBotButton.worn == .calm && !GrokBotButton.isActing
+        GrokBotButton.test?.calling = false
+        GrokBotButton.test?.pointer = NSPoint(x: away.x + 20, y: away.y)
+        await wait(0.4)
+        log("on screen fades while somebody types, and is back when the pointer moves ok=\(stays && quiet && whole()) faded=\(stays) quiet=\(quiet) alpha=\(GrokBotButton.alpha)")
+
+        GrokBotButton.test?.pointer = NSPoint(x: c.midX, y: c.midY)
+        await wait(0.3)
+        await types(1.8)
+        let under = faint()
+        GrokBotButton.test?.busy = true
+        await wait(0.4)
+        let out = !GrokBotButton.isVisible && !GrokBotButton.isFaded
+        GrokBotButton.test?.busy = false
+        await wait(0.5)
+        log("on screen fades under a resting pointer, and is whole after being hidden ok=\(under && out && whole()) under=\(under) out=\(out)")
+
+        GrokBotButton.test?.pointer = away
+        await wait(1.3)
+        await types(1.8)
+        GrokBotButton.stop()
+        GrokBotButton.start()
+        await wait(0.5)
+        log("on screen is whole after being switched off and on ok=\(whole() && GrokBotButton.isVisible)")
+        await wait(1)
+        await types(1.8)
+        GrokBotSettings.movement = .following
+        await wait(0.3)
+        let moved = faint()
+        GrokBotButton.test?.pointer = NSPoint(x: f.midX - 200, y: f.midY - 100)
+        await wait(2)
+        log("on screen stays faded when placed again, and floats back whole ok=\(moved && whole() && !GrokBotButton.isGliding) moved=\(moved)")
         GrokBotButton.stop()
     }
 

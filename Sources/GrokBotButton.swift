@@ -613,6 +613,8 @@ struct GrokBotTestInput {
     /// Added to the clock, so ten minutes don't take ten minutes.
     var ahead: TimeInterval = 0
     var idle: TimeInterval = 0
+    /// Seconds since the last key went down.
+    var sinceKey: TimeInterval = 1000
     var scene = SootyAlone.Scene.here
     /// The window the pointer holds.
     var held: NSRect?
@@ -664,7 +666,19 @@ enum GrokBotButton {
     /// Counts the glides, so one that was cut short doesn't end the next one.
     private static var glides = 0
     /// On its way over, and letting clicks through.
-    static var isGliding: Bool { panel?.ignoresMouseEvents == true }
+    private(set) static var isGliding = false
+    private static var manners = SootyManners()
+    /// Somebody is typing right now. Only looked for while Sooty shows.
+    static var isTyping: Bool { manners.isTyping(at: uptime) }
+    /// Out of the way of somebody typing: barely there, and clicks go through it.
+    static var isFaded: Bool { manners.isFaded }
+    /// Doesn't jump when somebody sets the clock.
+    private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime + (test?.ahead ?? 0) }
+    /// How solid it is when it shows.
+    private static var restingAlpha: CGFloat { manners.isFaded ? SootyManners.faded : 1 }
+    /// How solid the panel is now, and whether clicks go through it, for the self-test.
+    static var alpha: CGFloat { panel?.alphaValue ?? 0 }
+    static var passesClicks: Bool { panel?.ignoresMouseEvents == true }
     private static var view: GrokBotButtonView? { panel?.contentView as? GrokBotButtonView }
     static var mood: SootyMood? { view?.mood }
     /// The face it wears, which an act can change for a second.
@@ -677,7 +691,7 @@ enum GrokBotButton {
     /// The eyes as last drawn.
     static var eyes: SootyEyes? { view?.eyes }
     /// Glint took a screenshot.
-    static func snapped() { alone.snapped(at: clock) }
+    static func snapped() { if !manners.isFaded { alone.snapped(at: clock) } }
     private static var alone = SootyAlone()
     private static var clock: TimeInterval { Date().timeIntervalSinceReferenceDate + (test?.ahead ?? 0) }
     /// True from mouseDown on the button until mouseUp, so a click is never treated as busy.
@@ -916,6 +930,8 @@ enum GrokBotButton {
         calls.stop(); onCall = false; hearCall()
         thinkUntil = .distantPast
         hide(animated: false)
+        manners = SootyManners()
+        passThrough()
         (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
         panel?.orderOut(nil)
     }
@@ -1105,7 +1121,11 @@ enum GrokBotButton {
         guard GrokBotSettings.enabled else { return }
         hearCall()
         let mouse = pointer
-        if isVisible, let circle = circleOnScreen() {
+        mindTyping(mouse)
+        if isVisible, manners.isFaded {
+            lookAway() // nothing sets it off, and nothing is saved up for later
+            drag = SootyDrag()
+        } else if isVisible, let circle = circleOnScreen() {
             let center = NSPoint(x: circle.midX, y: circle.midY)
             // On a call it looks ahead and lets the pointer be, but a click still counts.
             view?.look(at: alone.calling ? center : mouse, center: center)
@@ -1127,7 +1147,8 @@ enum GrokBotButton {
         }
         // A click on the button holds the mouse button down; never hide or treat that as busy.
         // The context menu also keeps the button still until it closes.
-        if isClickingButton || isMenuOpen || pointerOnButton(mouse) { return }
+        // Faded, clicks go through it, so a pointer resting there is no reason to stay while Glint is busy.
+        if isClickingButton || isMenuOpen || (pointerOnButton(mouse) && !(manners.isFaded && glintBusy)) { return }
         if glintBusy {
             if !glintHolding {
                 glintHolding = true
@@ -1145,6 +1166,47 @@ enum GrokBotButton {
         }
     }
 
+    /// Fades Sooty while somebody types, and brings it back once the pointer moves.
+    private static func mindTyping(_ mouse: NSPoint) {
+        let was = manners.isFaded
+        manners.pointer(mouse, at: uptime)
+        if isVisible, machine.staysVisible {
+            manners.keys(at: uptime, free: !isClickingButton && !isDraggingButton && !isMenuOpen, sinceKey: sinceKey)
+        }
+        if manners.isFaded != was { showFade() }
+    }
+
+    /// Seconds since a key last went down anywhere. Needs no permission, and says when, never which.
+    private static func sinceKey() -> TimeInterval {
+        test?.sinceKey ?? CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+    }
+
+    private static func showFade() {
+        guard let p = panel else { return }
+        passThrough()
+        if manners.isFaded {
+            cancelBlink()
+            view?.settleDown()
+            fade(p, to: SootyManners.faded, over: SootyManners.fadeOut)
+        } else {
+            fade(p, to: 1, over: SootyManners.fadeBack)
+            scheduleBlink()
+        }
+    }
+
+    /// Eases the panel to `alpha`, taking over from a fade still under way. With no time it's there at once.
+    private static func fade(_ p: NSPanel, to alpha: CGFloat, over time: TimeInterval, then done: @escaping @MainActor () -> Void = {}) {
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = time
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().alphaValue = alpha
+        }, completionHandler: { MainActor.assumeIsolated { done() } })
+        if time == 0 { p.alphaValue = alpha }
+    }
+
+    /// Clicks go to what's underneath while it's on its way, and while it's faded: they're meant for the text.
+    private static func passThrough() { panel?.ignoresMouseEvents = isGliding || manners.isFaded }
+
     /// What Sooty does by itself.
     private static func notice() {
         guard let view else { return }
@@ -1157,7 +1219,7 @@ enum GrokBotButton {
         guard now != alone.calling else { return }
         alone.calling = now
         view?.calling = now
-        if now, isVisible { view?.lean(nil); view?.play(.call) }
+        if now, isVisible, !manners.isFaded { view?.lean(nil); view?.play(.call) }
     }
     private static let calls = CallWatch { onCall = $0 }
     private static var onCall = false
@@ -1341,7 +1403,7 @@ enum GrokBotButton {
     }
 
     /// First show, or return after a hide. Places the button immediately near the cursor.
-    private static func reveal(at mouse: NSPoint, fade: Bool) {
+    private static func reveal(at mouse: NSPoint, fade animated: Bool) {
         guard GrokBotSettings.enabled, !glintBusy else { return }
         if machine.phase == .waiting { machine.idleReady() }
         if machine.phase == .hidden { machine.enable() }
@@ -1362,10 +1424,10 @@ enum GrokBotButton {
         (p.contentView as? GrokBotButtonView)?.startAnimating()
         p.orderFrontRegardless()
         machine.enable()
-        if fade {
+        if animated {
             fadeIn(p)
         } else {
-            p.alphaValue = 1
+            fade(p, to: restingAlpha, over: 0)
             scheduleBlink()
         }
     }
@@ -1373,15 +1435,9 @@ enum GrokBotButton {
     private static func fadeIn(_ p: NSPanel) {
         if let act = alone.flash(at: clock) { view?.play(act, already: true) }
         (p.contentView as? GrokBotButtonView)?.startAnimating()
-        p.alphaValue = 0
+        fade(p, to: 0, over: 0)
         p.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            p.animator().alphaValue = 1
-        }, completionHandler: {
-            MainActor.assumeIsolated { scheduleBlink() }
-        })
+        fade(p, to: restingAlpha, over: SootyManners.fadeBack) { scheduleBlink() }
     }
 
     /// Return after a click or after Glint was busy. Where the mode keeps the button parked it fades back
@@ -1428,7 +1484,8 @@ enum GrokBotButton {
         let dx = f.midX - p.frame.midX, dy = f.midY - p.frame.midY, time = glideTime(hypot(dx, dy))
         (p.contentView as? GrokBotButtonView)?.beginGlide(dx: dx, dy: dy, over: time)
         // The way there can lead right over the pointer, so clicks go to what's underneath until it's there.
-        p.ignoresMouseEvents = true
+        isGliding = true
+        passThrough()
         glides += 1
         let mine = glides
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -1436,7 +1493,7 @@ enum GrokBotButton {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             p.animator().setFrame(f, display: true)
         }, completionHandler: {
-            MainActor.assumeIsolated { if mine == glides { p.ignoresMouseEvents = false } }
+            MainActor.assumeIsolated { if mine == glides { isGliding = false; passThrough() } }
         })
     }
 
@@ -1445,7 +1502,8 @@ enum GrokBotButton {
         guard let p = panel, isGliding else { return }
         glides += 1
         NSAnimationContext.runAnimationGroup { $0.duration = 0; p.animator().setFrame(p.frame, display: true) }
-        p.ignoresMouseEvents = false
+        isGliding = false
+        passThrough()
     }
 
     private static func cancelBlink() {
@@ -1456,7 +1514,7 @@ enum GrokBotButton {
     /// One-shot idle blink. Reschedules itself only while the button stays visible.
     private static func scheduleBlink() {
         cancelBlink()
-        guard !GrokBotGlobe.reduceMotion, GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
+        guard !GrokBotGlobe.reduceMotion, !manners.isFaded, GrokBotFollow.shouldScheduleBlink(visible: isVisible, busy: glintBusy,
                                                 dragging: isDraggingButton, clicking: isClickingButton,
                                                 menuOpen: isMenuOpen) else { return }
         let delay = GrokBotFollow.blinkInterval(unit: Double.random(in: 0...1))
@@ -1498,6 +1556,9 @@ enum GrokBotButton {
         if isClickingButton || isMenuOpen { return }
         cancelBlink()
         guard let p = panel, p.isVisible else { return }
+        // Whatever brings it back, it's whole again then.
+        manners.shown()
+        passThrough()
         // The next time it shows up, it has moved on from the click.
         func settle() { view?.setMood(Date() < thinkUntil ? .thinking : .calm, animated: false) }
         if animated {
@@ -1516,7 +1577,7 @@ enum GrokBotButton {
         } else {
             settle()
             (p.contentView as? GrokBotButtonView)?.stopAnimating()
-            p.alphaValue = 0
+            fade(p, to: 0, over: 0)
             p.orderOut(nil)
         }
     }
@@ -1802,6 +1863,14 @@ private final class GrokBotButtonView: NSView {
         if animated { return }
         moodStart = -.infinity
         place(at: time)
+    }
+
+    /// Stops whatever it was doing, for when it fades: no smile, squint, lean or hover.
+    func settleDown() {
+        pressed = false
+        if hovering { setHovering(false) }
+        lean(nil)
+        setMood(.calm, animated: false)
     }
 
     /// An act's face, then the one for a window going past, then the mood's.
