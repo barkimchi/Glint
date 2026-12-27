@@ -40,7 +40,11 @@ enum GrokBotSettings {
 
     static var movement: GrokBotMovement {
         get { GrokBotMovement(rawValue: d.string(forKey: "grok.movement") ?? "") ?? defaultMovement }
-        set { d.set(newValue.rawValue, forKey: "grok.movement"); GrokBotButton.movementChanged() }
+        set {
+            d.set(newValue.rawValue, forKey: "grok.movement")
+            GrokBotButton.movementChanged()
+            NotificationCenter.default.post(name: .sootyMovementChanged, object: nil)
+        }
     }
 
     static var distance: GrokBotDistance {
@@ -76,6 +80,20 @@ enum GrokBotSettings {
             }
         }
     }
+
+    /// Dragging Sooty somewhere says "stay here": the spot is kept and Movement becomes Stagnant.
+    /// True when that changed the setting. Sooty is already where it was dropped, so nothing is placed again.
+    @discardableResult
+    static func stay(at origin: NSPoint) -> Bool {
+        pinnedOrigin = origin
+        guard movement != .stagnant else { return false }
+        d.set(GrokBotMovement.stagnant.rawValue, forKey: "grok.movement")
+        NotificationCenter.default.post(name: .sootyMovementChanged, object: nil)
+        return true
+    }
+
+    /// Said once, when a drag has changed Movement.
+    static let stayHint = "Sooty stays here now. Right-click it to follow you again."
 
     static let defaultShortcut = Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), key: "Space")
 
@@ -274,6 +292,11 @@ struct GrokBotMachine: Equatable {
         hovering = false
         phase = .hidden
     }
+}
+
+extension Notification.Name {
+    /// Movement changed somewhere other than Settings: the right-click menu, or a drag.
+    static let sootyMovementChanged = Notification.Name("GlintSootyMovementChanged")
 }
 
 enum GrokBotMovement: String, CaseIterable, Identifiable {
@@ -1252,14 +1275,16 @@ enum GrokBotButton {
         p.setFrame(panelFrame(for: at), display: true)
     }
 
-    /// Drop the button where the drag ended. Stagnant persists the spot; Halfway re-anchors
-    /// to the dropped display and half; Following stays until the next move and pause.
+    /// Drop the button where the drag ended. It stays there: a drag switches Movement to Stagnant
+    /// and keeps the spot, and says so the one time that changes the setting.
     @discardableResult
     static func finishDrag() -> Bool {
         guard let circle = circleOnScreen() else { return false }
         let center = NSPoint(x: circle.midX, y: circle.midY)
         if let screen = screen(for: center) { rememberPark(cursor: center, screen: screen) }
-        if GrokBotSettings.movement == .stagnant { GrokBotSettings.pinnedOrigin = circle.origin }
+        if GrokBotSettings.stay(at: circle.origin) {
+            if test != nil { test?.said.append(GrokBotSettings.stayHint) } else { Toast.show(GrokBotSettings.stayHint) }
+        }
         machine.idleReady()
         isDraggingButton = false
         scheduleBlink()
@@ -2219,6 +2244,14 @@ enum GrokBotSelfTest {
         log("distance stagnant mood ok=\(GrokBotButton.restDistance == .infinity)")
         let parkedTitles = GrokBotButton.makeContextMenu(available: [.grokBot]).items.map(\.title)
         log("menu stagnant has no distance ok=\(!parkedTitles.contains("Distance") && parkedTitles.contains("Movement"))")
+        var stays: [Bool] = []
+        for mode in [GrokBotMovement.following, .halfway] {
+            GrokBotSettings.d.set(mode.rawValue, forKey: "grok.movement")
+            let first = GrokBotSettings.stay(at: NSPoint(x: 321, y: 123)), again = GrokBotSettings.stay(at: NSPoint(x: 400, y: 200))
+            stays.append(first && !again && GrokBotSettings.movement == .stagnant && GrokBotSettings.pinnedOrigin == NSPoint(x: 400, y: 200))
+        }
+        log("a drag makes it stay ok=\(stays == [true, true])")
+        GrokBotSettings.pinnedOrigin = nil
         GrokBotSettings.d.removeObject(forKey: "grok.movement")
 
         var m = GrokBotMachine()
@@ -2527,6 +2560,25 @@ enum GrokBotSelfTest {
             await wait(0.9)
             let crossed = GrokBotButton.circleOnScreen(), there = !GrokBotButton.isGliding
             log("on screen \(mode.rawValue) cross ok=\(GrokBotButton.isVisible && there && onTheWay == (mode != .stagnant) && (mode == .stagnant ? crossed == after : crossed != after)) clicksThrough=\(onTheWay) there=\(there)")
+        }
+        for mode in [GrokBotMovement.following, .halfway] {
+            GrokBotButton.stop()
+            GrokBotSettings.d.set(mode.rawValue, forKey: "grok.movement")
+            GrokBotSettings.pinnedOrigin = nil
+            GrokBotButton.test = GrokBotTestInput(pointer: point(0.2, 0.5))
+            GrokBotButton.start()
+            await wait(0.6)
+            let drop = point(0.5, 0.3)
+            GrokBotButton.drag(to: drop)
+            await wait(0.1)
+            GrokBotButton.finishDrag()
+            let dropped = GrokBotButton.circleOnScreen()
+            GrokBotButton.test?.pointer = point(0.8, 0.7)
+            await wait(1.8)
+            let later = GrokBotButton.circleOnScreen()
+            let placed = dropped.map { abs($0.midX - drop.x) < 2 && abs($0.midY - drop.y) < 2 } == true
+            let told = GrokBotButton.test?.said == [GrokBotSettings.stayHint]
+            log("on screen \(mode.rawValue) drag stays ok=\(placed && later == dropped && GrokBotSettings.movement == .stagnant && GrokBotSettings.pinnedOrigin == dropped?.origin && told && GrokBotButton.isVisible) placed=\(placed) told=\(told)")
         }
         for mode in GrokBotMovement.allCases {
             GrokBotButton.stop()

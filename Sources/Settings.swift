@@ -360,7 +360,7 @@ struct SettingsView: View {
                             Text("Movement").frame(width: 150, alignment: .leading)
                             Picker("", selection: $grokMovement) { ForEach(GrokBotMovement.allCases) { Text($0.title).tag($0) } }
                                 .pickerStyle(.segmented).labelsHidden().frame(width: 240)
-                                .onChange(of: grokMovement) { _, v in GrokBotSettings.movement = v }
+                                .onChange(of: grokMovement) { _, v in if GrokBotSettings.movement != v { GrokBotSettings.movement = v } }
                         }
                         if grokMovement != .stagnant {
                             GridRow {
@@ -572,6 +572,7 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: .sootyMovementChanged)) { _ in grokMovement = GrokBotSettings.movement }
         .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; grokDistance = GrokBotSettings.distance; grokColor = GrokBotSettings.color; refreshGrokShortcut() }
     }
 
@@ -606,9 +607,9 @@ struct SettingsView: View {
     private var grokMovementHelp: String {
         switch grokMovement {
         case .following:
-            return "The button stays near the pointer and never takes focus. After a short pause it glides beside the cursor. Drag it to park it until the next move. \(clickHelp)"
+            return "The button stays near the pointer and never takes focus. After a short pause it glides beside the cursor. Drag it and it stays where you put it: Movement changes to Stagnant. \(clickHelp)"
         case .halfway:
-            return "The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Drag it to park it on that half. \(clickHelp)"
+            return "The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Drag it and it stays where you put it: Movement changes to Stagnant. \(clickHelp)"
         case .stagnant:
             return "The button stays where you leave it and never takes focus. Drag it to move it; the spot is remembered. \(clickHelp)"
         }

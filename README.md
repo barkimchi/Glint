@@ -86,7 +86,7 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 Sooty, the small character by your pointer, is on by default when Grok Bot is installed. Otherwise turn it on in the menu bar or Settings > Sooty. It **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
 
-**Right-click it** to choose how close it stays to your pointer. If you have both Grok Bot and Skydive (in the ChatGPT app), you can also pick what a click starts.
+**Drag it** and it stays where you put it. **Right-click it** to have it follow you again, or to choose how close it stays to your pointer. If you have both Grok Bot and Skydive (in the ChatGPT app), you can also pick what a click starts.
 
 <br>
 
@@ -97,7 +97,7 @@ Sooty, the small character by your pointer, is on by default when Grok Bot is in
     <td width="55%"><img src="docs/grok-bot.gif" alt="A small amber character glides after the pointer and watches it, gets curious up close, looks surprised when clicked, fades away and comes back thinking" width="100%"></td>
     <td width="45%">
       Have <b>Grok Bot</b>? A small character floats near your pointer. <b>Click it</b> and Point and Chat opens, with the shortcut you already use.<br><br>
-      <b>Drag it</b> anywhere, or <b>right-click</b> to choose: follow the pointer, keep to one half of the screen, or stay put. It comes in cream, black, amber and sky.
+      <b>Drag it</b> and it stays where you put it. <b>Right-click</b> to have it follow the pointer again, or keep to one half of the screen. It comes in cream, black, amber and sky.
     </td>
   </tr>
 </table>
