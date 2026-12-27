@@ -638,6 +638,9 @@ struct GrokBotTestInput {
     var screens: [NSRect]?
     /// What a click on a note would have copied.
     var copied: [String] = []
+    /// Where the line being typed on is, and how often that was asked.
+    var caret: NSRect?
+    var lineAsks = 0
 }
 
 @MainActor
@@ -1247,6 +1250,61 @@ enum GrokBotButton {
         panel.orderOut(nil)
     }
 
+    // MARK: Off the line
+
+    private static var aside = SootyStepAside()
+
+    /// Somebody is typing and Sooty could move. Only then is it worth knowing where the line is. Stagnant was put
+    /// there on purpose, and fading is enough.
+    private static var couldStepAside: Bool {
+        isTyping && isVisible && machine.staysVisible && GrokBotSettings.movement != .stagnant && showing == nil && !isGliding
+            && !isClickingButton && !isDraggingButton && !isMenuOpen && !glintBusy
+    }
+
+    /// Slides off the line being typed on.
+    private static func mindLine() {
+        guard couldStepAside, let circle = circleOnScreen(), aside.ask(at: uptime, from: circle) else { return }
+        let asked = findLine { line in
+            guard aside.answered(at: uptime, from: circleOnScreen()), couldStepAside, let line else { return }
+            stepAside(off: line)
+        }
+        if !asked { _ = aside.answered(at: uptime, from: nil) }
+    }
+
+    /// Where the line is, in AppKit's coordinates, handed to `answer` later. False when it isn't asked at all:
+    /// Glint only asks with Accessibility access it has already, and never asks for it here.
+    static func findLine(trusted: (() -> Bool)? = nil, _ answer: @escaping @MainActor (NSRect?) -> Void) -> Bool {
+        func checked(_ line: NSRect?) -> NSRect? {
+            let screens = test?.screens ?? NSScreen.screens.map(\.frame)
+            return line.flatMap { SootyLine.sound($0, on: screens) ? $0 : nil }
+        }
+        if let made = test {
+            test?.lineAsks += 1
+            answer(checked(made.caret))
+            return true
+        }
+        guard trusted?() ?? Access.trusted else { return false }
+        SootyLine.ask { found in
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            answer(checked(found.map { SootyLine.flipped($0, mainHeight: top) }))
+        }
+        return true
+    }
+
+    private static func stepAside(off line: NSRect) {
+        guard let p = panel, let circle = circleOnScreen(), let screen = screen(for: NSPoint(x: circle.midX, y: circle.midY)),
+              let spot = SootyLine.off(line: line, circle: circle, visible: screen.visibleFrame, pointer: pointer) else { return }
+        aside.slid(at: uptime)
+        // It stays until the pointer moves, then follows as ever: nothing pending takes it back, and Halfway
+        // doesn't count this as a place it parked.
+        idleWork?.cancel(); idleWork = nil
+        machine.idleReady()
+        parked = nil
+        showDistance = min(restDistance, hypot(pointer.x - spot.midX, pointer.y - spot.midY))
+        lookAway() // nobody came closer
+        float(p, to: panelFrame(for: spot))
+    }
+
     // MARK: Follow
 
     private static func pulse() {
@@ -1273,6 +1331,7 @@ enum GrokBotButton {
             if stopsAnimating(orderedIn: panel?.isVisible == true, staysVisible: machine.staysVisible) { view?.stopAnimating() }
         }
         mindNote()
+        mindLine()
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
         if moved {
             lastMouse = mouse
@@ -1654,6 +1713,11 @@ enum GrokBotButton {
             return
         }
         rememberPark(cursor: mouse, screen: screen)
+        float(p, to: f)
+    }
+
+    /// Takes the panel over to `f`, floating there unless Reduce Motion is on.
+    private static func float(_ p: NSPanel, to f: NSRect) {
         if p.frame.equalTo(f) { return }
         if GrokBotGlobe.reduceMotion { p.setFrame(f, display: true); return }
         let dx = f.midX - p.frame.midX, dy = f.midY - p.frame.midY, time = glideTime(hypot(dx, dy))

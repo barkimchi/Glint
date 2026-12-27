@@ -11,7 +11,7 @@ enum SootySelfTest {
     static func run(pictures: URL?) {
         UserDefaults.standard.removePersistentDomain(forName: suite)
         GrokBotSettings.d = UserDefaults(suiteName: suite)!
-        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades(); leaves()
+        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades(); leaves(); lines()
         if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures); noteSheet(pictures) }
         notes(); hints()
         Task { @MainActor in
@@ -394,6 +394,88 @@ enum SootySelfTest {
         log("switched off and on, or clicked, it isn't away any more ok=\(off && on && s.phase == .suppressed)")
     }
 
+    // MARK: The line being typed on
+
+    private static func lines() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 875), far = NSPoint(x: 100, y: 100)
+        func circle(_ x: CGFloat, _ y: CGFloat) -> NSRect { NSRect(x: x, y: y, width: 57, height: 57) }
+        /// The cursor on a line 18 points tall.
+        func caret(_ x: CGFloat, _ y: CGFloat) -> NSRect { NSRect(x: x, y: y, width: 0, height: 18) }
+        func off(_ line: NSRect, _ c: NSRect, in v: NSRect = screen, pointer: NSPoint? = nil) -> NSRect? {
+            SootyLine.off(line: line, circle: c, visible: v, pointer: pointer ?? far)
+        }
+        let c = circle(600, 400), line = caret(590, c.midY - 9), down = off(line, c)
+        log("slides straight down, clear below the line ok=\(down == circle(600, line.minY - 16 - 57))")
+        let low = circle(600, 30), lowLine = caret(590, low.midY - 9), up = off(lowLine, low)
+        log("up when there's no room below ok=\(up == circle(600, lowLine.maxY + 16))")
+        let short = NSRect(x: 0, y: 0, width: 1440, height: 130), mid = circle(600, 36)
+        log("stays where it is when neither fits ok=\(off(caret(590, 56), mid, in: short) == nil && down != nil)")
+        let edge = circle(1420, 400), inside = off(caret(1425, edge.midY - 9), edge)
+        log("stays on the screen near its edge ok=\(inside.map { screen.contains($0) && $0.maxX == screen.maxX && $0.maxY == edge.midY - 9 - 16 } == true)")
+        let beside = caret(c.maxX + 14, c.midY - 9), farther = caret(c.maxX + 15, c.midY - 9), over = caret(c.midX, c.maxY + 14), higher = caret(c.midX, c.maxY + 15)
+        log("moves within fourteen points of its circle, not farther ok=\(off(beside, c) != nil && off(farther, c) == nil && off(over, c) != nil && off(higher, c) == nil)")
+        let under = NSPoint(x: down?.midX ?? 0, y: down?.midY ?? 0), other = off(line, c, pointer: under)
+        log("never lands under the pointer ok=\(other == circle(600, line.maxY + 16))")
+        let selection = NSRect(x: 200, y: 360, width: 700, height: 100), clearOf = off(selection, c)
+        log("never lands on what's selected ok=\(clearOf.map { !$0.intersects(selection) } == true)")
+
+        // Accessibility counts down from the main screen's top, AppKit up from its bottom.
+        let main = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        func flip(_ x: CGFloat, _ y: CGFloat) -> NSRect { SootyLine.flipped(CGRect(x: x, y: y, width: 2, height: 18), mainHeight: 900) }
+        func on(_ r: NSRect, _ s: NSRect) -> Bool { s.contains(r) && SootyLine.sound(r, on: [main, s]) }
+        log("flips on the main screen ok=\(flip(100, 0) == NSRect(x: 100, y: 882, width: 2, height: 18) && flip(100, 882).minY == 0)")
+        log("on a screen above ok=\(on(flip(100, -500), NSRect(x: 0, y: 900, width: 1920, height: 1080)) && flip(100, -500).minY == 1382)")
+        log("on a screen below ok=\(on(flip(100, 1200), NSRect(x: 0, y: -1080, width: 1920, height: 1080)) && flip(100, 1200).minY == -318)")
+        log("on a screen to the left, and lower ok=\(on(flip(-900, 1000), NSRect(x: -1920, y: -300, width: 1920, height: 1080)) && flip(-900, 1000).origin == NSPoint(x: -900, y: -118))")
+        func sound(_ r: NSRect) -> Bool { SootyLine.sound(r, on: [main]) }
+        log("a cursor with no width counts ok=\(sound(caret(100, 100)))")
+        let odd = [NSRect(x: 100, y: 100, width: 5, height: 0), NSRect(x: 100, y: 100, width: 5, height: 201), caret(3000, 100), caret(100, -18), NSRect(x: CGFloat.infinity, y: 100, width: 0, height: 18)]
+        log("no height, too tall or off every screen is no line ok=\(odd.allSatisfy { !sound($0) } && sound(NSRect(x: 100, y: 100, width: 5, height: 200)))")
+
+        // The character before stands in for a cursor that has no place of its own.
+        func asked(_ at: Int, _ length: Int, _ answers: [CGRect?]) -> (CGRect?, [String]) {
+            var left = answers, ranges: [String] = []
+            let r = SootyLine.bounds(of: CFRange(location: at, length: length)) { ranges.append("\($0.location)+\($0.length)"); return left.isEmpty ? nil : left.removeFirst() }
+            return (r, ranges)
+        }
+        let good = CGRect(x: 5, y: 5, width: 0, height: 18), before = CGRect(x: 1, y: 5, width: 7, height: 18)
+        let first = asked(9, 0, [good]), second = asked(9, 0, [.zero, before]), third = asked(9, 0, [nil, before])
+        log("asks about the cursor, then about the character before it ok=\(first == (good, ["9+0"]) && second == (before, ["9+0", "8+1"]) && third == (before, ["9+0", "8+1"]))")
+        let start = asked(0, 0, [.zero]), picked = asked(3, 4, [nil])
+        log("with nothing before it, or with text picked, that's all ok=\(start.0 == nil && start.1 == ["0+0"] && picked.0 == nil && picked.1 == ["3+4"])")
+
+        // One question at a time, not often, and an old answer is dropped.
+        var s = SootyStepAside()
+        let one = s.ask(at: 10, from: c), meanwhile = s.ask(at: 10.3, from: c)
+        let counts = s.answered(at: 10.35, from: c)
+        log("one question at a time ok=\(one && !meanwhile && counts)")
+        let soon = s.ask(at: 20, from: c), quick = s.answered(at: 20.01, from: c), again = s.ask(at: 20.2, from: c), later = s.ask(at: 20.25, from: c)
+        log("four times a second at most ok=\(soon && quick && !again && later)")
+        log("an answer half a second late is dropped ok=\(!s.answered(at: 20.8, from: c))")
+        let moved = s.ask(at: 30, from: c) && !s.answered(at: 30.1, from: c.offsetBy(dx: 0, dy: -1))
+        let hid = s.ask(at: 31, from: c) && !s.answered(at: 31.1, from: nil)
+        log("so is one that comes after it moved or hid ok=\(moved && hid)")
+        s.slid(at: 40)
+        log("one slide in two seconds ok=\(!s.ask(at: 41.9, from: c) && s.ask(at: 42, from: c))")
+        _ = s.answered(at: 42, from: c)
+        log("a clock set back doesn't strand it ok=\(s.ask(at: 5, from: c))")
+
+        log("Glint itself in front isn't asked, nor is no app at all ok=\(SootyLine.other(41, me: 7) == 41 && SootyLine.other(7, me: 7) == nil && SootyLine.other(nil, me: 7) == nil)")
+
+        // In a made-up world nothing real is asked, not even whether Glint may.
+        let was = GrokBotButton.test, questions = SootyLine.questions
+        var consulted = false, got: NSRect?
+        GrokBotButton.test = GrokBotTestInput(pointer: .zero)
+        GrokBotButton.test?.screens = [main]
+        GrokBotButton.test?.caret = line
+        let asks = GrokBotButton.findLine(trusted: { consulted = true; return true }) { got = $0 }
+        log("made up, the line is the made-up one ok=\(asks && got == line && GrokBotButton.test?.lineAsks == 1 && !consulted && SootyLine.questions == questions)")
+        GrokBotButton.test = nil
+        let without = GrokBotButton.findLine(trusted: { consulted = true; return false }) { _ in }
+        log("without Accessibility access nothing is asked ok=\(!without && consulted && SootyLine.questions == questions)")
+        GrokBotButton.test = was
+    }
+
     // MARK: On a call
 
     private static func calls() {
@@ -636,6 +718,79 @@ enum SootySelfTest {
         GrokBotButton.stop()
 
         await onScreenNotes()
+        await onScreenLine()
+    }
+
+    /// Typing where Sooty is, with a made-up line.
+    private static func onScreenLine() async {
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        guard let f = NSScreen.main?.visibleFrame else { return }
+        let middle = NSPoint(x: f.midX, y: f.midY), nudged = NSPoint(x: f.midX + 6, y: f.midY)
+        GrokBotSettings.movement = .following
+        GrokBotButton.test = GrokBotTestInput(pointer: middle, available: [.skydive])
+        GrokBotButton.start()
+        /// The pointer moves, Sooty comes to it and the pointer rests there.
+        func settles(_ p: NSPoint) async -> NSRect {
+            GrokBotButton.test?.sinceKey = 1000
+            GrokBotButton.test?.pointer = NSPoint(x: p.x - 200, y: p.y)
+            await wait(0.2)
+            GrokBotButton.test?.pointer = p
+            await wait(2.5)
+            return GrokBotButton.circleOnScreen() ?? .zero
+        }
+        /// A cursor right where Sooty is.
+        func line(at c: NSRect) -> NSRect { NSRect(x: c.minX - 5, y: c.midY - 9, width: 0, height: 18) }
+        func below(_ l: NSRect) -> Bool { GrokBotButton.circleOnScreen().map { abs($0.maxY - (l.minY - 16)) < 1 } == true }
+
+        for mode in [GrokBotMovement.following, .halfway] {
+            GrokBotSettings.movement = mode
+            let c = await settles(middle), l = line(at: c)
+            GrokBotButton.test?.caret = l
+            GrokBotButton.test?.sinceKey = 0
+            var floated = false
+            for _ in 0..<80 where !below(l) {
+                await wait(0.025)
+                floated = floated || (GrokBotButton.isGliding && GrokBotButton.passesClicks)
+            }
+            await wait(1)
+            let off = below(l) && GrokBotButton.isFaded && abs(GrokBotButton.alpha - SootyManners.faded) < 0.01 && GrokBotButton.passesClicks
+            let back = await settles(nudged)
+            let beside = GrokBotButton.circleFrame(cursor: nudged, visible: f)
+            let home = abs(back.minX - beside.minX) < 1 && abs(back.minY - beside.minY) < 1 && GrokBotButton.alpha == 1 && !GrokBotButton.passesClicks
+            log("on screen \(mode.rawValue) slides off the line while typing, and comes back with the pointer ok=\(floated && off && home) floated=\(floated) off=\(off) home=\(home)")
+        }
+
+        GrokBotSettings.movement = .following
+        GrokBotGlobe.forcedReduceMotion = true
+        var c = await settles(middle)
+        GrokBotButton.test?.caret = line(at: c)
+        GrokBotButton.test?.sinceKey = 0
+        var floated = false
+        for _ in 0..<80 where !below(line(at: c)) { await wait(0.025); floated = floated || GrokBotButton.isGliding }
+        log("on screen with Reduce Motion it's simply there ok=\(below(line(at: c)) && !floated)")
+        GrokBotGlobe.forcedReduceMotion = nil
+
+        c = await settles(middle)
+        GrokBotButton.test?.lineAsks = 0
+        GrokBotButton.test?.caret = nil // no line, so it goes on asking
+        await wait(1)
+        let idle = GrokBotButton.test?.lineAsks == 0
+        GrokBotButton.test?.sinceKey = 0
+        await wait(3)
+        let asks = GrokBotButton.test?.lineAsks ?? 0
+        log("on screen asks only while typing, four times a second at most ok=\(idle && asks >= 5 && asks <= 9) asks=\(asks)")
+
+        c = await settles(middle)
+        GrokBotSettings.movement = .stagnant
+        await wait(0.5)
+        c = GrokBotButton.circleOnScreen() ?? .zero
+        GrokBotButton.test?.lineAsks = 0
+        GrokBotButton.test?.caret = line(at: c)
+        GrokBotButton.test?.sinceKey = 0
+        await wait(2.5)
+        log("on screen stays put in Stagnant and asks nothing ok=\(GrokBotButton.circleOnScreen() == c && GrokBotButton.test?.lineAsks == 0 && GrokBotButton.isFaded)")
+        GrokBotSettings.movement = .following
+        GrokBotButton.stop()
     }
 
     /// The offer after a screenshot, with a real reading of a made-up picture.
