@@ -84,9 +84,9 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 <p align="center"><img src="docs/sooty.png" alt="Sooty four times: smiling, squinting, leaning to one side, and wearing square black headphones" width="640"></p>
 
-The small character by your pointer **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
+Sooty, the small character by your pointer, is on by default when Grok Bot is installed. Otherwise turn it on in the menu bar or Settings > Sooty. It **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
 
-**Right-click it** to pick what a click starts, Grok Bot or Skydive in the ChatGPT app, and how close it stays to your pointer.
+**Right-click it** to choose how close it stays to your pointer. If you have both Grok Bot and Skydive (in the ChatGPT app), you can also pick what a click starts.
 
 <br>
 
