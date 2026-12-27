@@ -610,7 +610,9 @@ enum GrokBotButton {
         GrokBotSettings.movement == .stagnant ? .infinity : hypot(offset + size / 2, offset + size / 2)
     }
     static let halo: CGFloat = 12
-    static let glideDuration: TimeInterval = 0.18
+    /// Sooty floats over instead of jumping: a short hop takes a bit over a third of a second, a trip
+    /// across the screen 0.8.
+    static func glideTime(_ distance: CGFloat) -> TimeInterval { min(0.8, 0.35 + TimeInterval(distance) / 2200) }
     static let reappearAfter: TimeInterval = 0.8
     /// After a click the button stays up long enough for the surprise to be seen, then hides.
     static let clickHold: TimeInterval = 0.3
@@ -635,6 +637,10 @@ enum GrokBotButton {
     private static var lastStart = Date.distantPast
     /// Counts how often it was switched off, so what a click left pending doesn't reach into the next time.
     private static var runs = 0
+    /// Counts the glides, so one that was cut short doesn't end the next one.
+    private static var glides = 0
+    /// On its way over, and letting clicks through.
+    static var isGliding: Bool { panel?.ignoresMouseEvents == true }
     private static var view: GrokBotButtonView? { panel?.contentView as? GrokBotButtonView }
     static var mood: SootyMood? { view?.mood }
     /// The face it wears, which an act can change for a second.
@@ -1314,6 +1320,7 @@ enum GrokBotButton {
         machine.idleReady()
         ensurePanel()
         guard let p = panel, let screen = screen(for: mouse) else { return }
+        stopGlide()
         let circle = GrokBotSettings.movement == .stagnant
             ? stagnantCircle(near: mouse)
             : circleFrame(cursor: mouse, visible: screen.visibleFrame)
@@ -1362,7 +1369,7 @@ enum GrokBotButton {
 
     /// After a pause, glide from the current frame to the new target beside the cursor.
     private static func glide(at mouse: NSPoint) {
-        guard GrokBotSettings.enabled, !glintBusy, !isMenuOpen else { return }
+        guard GrokBotSettings.enabled, !glintBusy, !isMenuOpen, !isClickingButton else { return }
         guard let screen = screen(for: mouse) else { return }
         if GrokBotSettings.movement == .stagnant {
             machine.idleReady()
@@ -1388,13 +1395,28 @@ enum GrokBotButton {
         }
         rememberPark(cursor: mouse, screen: screen)
         if p.frame.equalTo(f) { return }
-        (p.contentView as? GrokBotButtonView)?.beginGlide(dx: f.midX - p.frame.midX, dy: f.midY - p.frame.midY)
         if GrokBotGlobe.reduceMotion { p.setFrame(f, display: true); return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = glideDuration
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let dx = f.midX - p.frame.midX, dy = f.midY - p.frame.midY, time = glideTime(hypot(dx, dy))
+        (p.contentView as? GrokBotButtonView)?.beginGlide(dx: dx, dy: dy, over: time)
+        // The way there can lead right over the pointer, so clicks go to what's underneath until it's there.
+        p.ignoresMouseEvents = true
+        glides += 1
+        let mine = glides
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = time
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             p.animator().setFrame(f, display: true)
-        }
+        }, completionHandler: {
+            MainActor.assumeIsolated { if mine == glides { p.ignoresMouseEvents = false } }
+        })
+    }
+
+    /// Ends a glide where it is, so it can't carry on over a place set in the meantime.
+    private static func stopGlide() {
+        guard let p = panel, isGliding else { return }
+        glides += 1
+        NSAnimationContext.runAnimationGroup { $0.duration = 0; p.animator().setFrame(p.frame, display: true) }
+        p.ignoresMouseEvents = false
     }
 
     private static func cancelBlink() {
@@ -1608,6 +1630,7 @@ private final class GrokBotButtonView: NSView {
     private var blinkGeneration = 0
     private var glideX: CGFloat = 0
     private var glideY: CGFloat = 0
+    private var glideFrom: CFTimeInterval = 0
     private var glideUntil: CFTimeInterval = 0
     private var animTimer: Timer?
     private var lastTick: CFTimeInterval = 0
@@ -1730,10 +1753,13 @@ private final class GrokBotButtonView: NSView {
         glideUntil = 0
     }
 
-    func beginGlide(dx: CGFloat, dy: CGFloat) {
-        glideX = dx
-        glideY = dy
-        glideUntil = CACurrentMediaTime() + GrokBotButton.glideDuration
+    func beginGlide(dx: CGFloat, dy: CGFloat, over time: TimeInterval) {
+        // It stretches by how fast it goes, so a slow float stretches less than the old quick hop.
+        let slow = CGFloat(min(1, 0.3 / max(time, 0.01)))
+        glideX = dx * slow
+        glideY = dy * slow
+        glideFrom = CACurrentMediaTime()
+        glideUntil = glideFrom + time
         startAnimating()
     }
 
@@ -1818,12 +1844,8 @@ private final class GrokBotButtonView: NSView {
         yaw.step(toward: targetYaw, dt: dt)
         pitch.step(toward: targetPitch, dt: dt)
         if now >= glideUntil {
-            glideX *= 0.72
-            glideY *= 0.72
-            if hypot(glideX, glideY) < 0.4 {
-                glideX = 0
-                glideY = 0
-            }
+            glideX = 0
+            glideY = 0
         }
         if glideX == 0, glideY == 0, now > moodStart + Sooty.hopDuration, moves.isStill(at: now), sway.isStill, phones == (calling ? 1 : 0),
            yaw.isSettled(at: targetYaw), pitch.isSettled(at: targetPitch) {
@@ -1841,8 +1863,10 @@ private final class GrokBotButtonView: NSView {
     /// Body transform at `time`. A pure function of time, so the timer and the breath animation meet without a jump.
     private func motion(at time: CFTimeInterval) -> CATransform3D {
         let breath = GrokBotGlobe.idleBreath(at: time)
+        // Longest in the middle of the way, where it's fastest.
+        let way = min(max((time - glideFrom) / max(glideUntil - glideFrom, 0.001), 0), 1), pull = CGFloat(sin(way * .pi))
         let squash = GrokBotGlobe.squash(yawVelocity: yaw.velocity, pitchVelocity: pitch.velocity,
-                                         glideX: glideX, glideY: glideY)
+                                         glideX: glideX * pull, glideY: glideY * pull)
         let fitted = GrokBotGlobe.fittedMotion(hover: hovering, breath: breath.scale, squashX: squash.x * (1 + face.sag * 0.7),
                                                squashY: squash.y * (1 - face.sag), bob: breath.bob + hop(at: time) - face.sag * 26)
         // Squeezed along its own height, then tilted.
@@ -2427,6 +2451,10 @@ enum GrokBotSelfTest {
             && GrokBotGlobe.breathPeriod >= 3 && GrokBotGlobe.breathPeriod <= 4
         log("globe breath bob=\(String(format: "%.2f", maxBob)) scale=\(String(format: "%.3f", maxBreath)) period=\(GrokBotGlobe.breathPeriod) ok=\(breathOK)")
 
+        let times = [0, 100, 500, 900, 3000].map { GrokBotButton.glideTime($0) }
+        let timesOK = times == times.sorted() && abs(times[0] - 0.35) < 0.001 && times[1] < 0.45 && times[3] < 0.8 && times[4] == 0.8
+        log("glide time ok=\(timesOK) \(times.map { String(format: "%.2f", $0) }.joined(separator: " "))")
+
         let fitted = GrokBotGlobe.fittedMotion(hover: true, breath: 1.015, squashX: 1.06, squashY: 0.94, bob: 1.6)
         let fittedExtent = GrokBotGlobe.radius * max(fitted.sx, fitted.sy) + abs(fitted.bob) + GrokBotGlobe.shadowExtent
         let fittedOK = fittedExtent <= GrokBotGlobe.radius + 16 - 0.3
@@ -2479,9 +2507,11 @@ enum GrokBotSelfTest {
 
             // Crossing to the other half moves it, except in Stagnant.
             GrokBotButton.test?.pointer = point(0.8, 0.5)
-            await wait(1)
-            let crossed = GrokBotButton.circleOnScreen()
-            log("on screen \(mode.rawValue) cross ok=\(GrokBotButton.isVisible && (mode == .stagnant ? crossed == after : crossed != after))")
+            await wait(0.7)
+            let onTheWay = GrokBotButton.isGliding
+            await wait(0.9)
+            let crossed = GrokBotButton.circleOnScreen(), there = !GrokBotButton.isGliding
+            log("on screen \(mode.rawValue) cross ok=\(GrokBotButton.isVisible && there && onTheWay == (mode != .stagnant) && (mode == .stagnant ? crossed == after : crossed != after)) clicksThrough=\(onTheWay) there=\(there)")
         }
         for mode in GrokBotMovement.allCases {
             GrokBotButton.stop()
@@ -2672,10 +2702,10 @@ enum GrokBotDemo {
             pointer = mix(pointer, onGlobe, ramp(t, 4.7, 0.5))
             pointer = mix(pointer, a, ramp(t, 7.4, 0.8))
             // Each move is followed by the half-second pause and the glide.
-            let glide = GrokBotButton.glideDuration
-            var globe = mix(spot(a), spot(b), ramp(t, 1.9, glide))
-            globe = mix(globe, spot(c), ramp(t, 4.0, glide))
-            if t > click + 0.5 { globe = mix(spot(onGlobe), spot(a), ramp(t, 8.7, glide)) }
+            func glide(_ p: NSPoint, _ q: NSPoint) -> Double { GrokBotButton.glideTime(hypot(q.x - p.x, q.y - p.y)) }
+            var globe = mix(spot(a), spot(b), ramp(t, 1.9, glide(a, b)))
+            globe = mix(globe, spot(c), ramp(t, 4.0, glide(b, c)))
+            if t > click + 0.5 { globe = mix(spot(onGlobe), spot(a), ramp(t, 8.7, glide(onGlobe, a))) }
             let gone = click + GrokBotButton.clickHold, back = gone + GrokBotButton.reappearAfter
             let alpha = t < back ? 1 - ramp(t, gone, 0.1) : ramp(t, back, 0.16)
             func blink(_ start: Double) -> CGFloat { GrokBotFollow.blinkAmount(progress: CGFloat((t - start) / 0.2)) }
