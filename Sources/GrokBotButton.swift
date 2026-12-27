@@ -667,6 +667,9 @@ enum GrokBotButton {
 
     static var isVisible: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.05 }
 
+    /// While it is only fading in it isn't visible yet, and what it is doing has to go on.
+    static func stopsAnimating(orderedIn: Bool, staysVisible: Bool) -> Bool { !orderedIn || !staysVisible }
+
     /// Native right-click menu for the button. Built fresh so checkmarks and the shortcut stay live.
     static func makeContextMenu(available: [Assistant]? = nil) -> NSMenu {
         let menu = NSMenu()
@@ -1090,7 +1093,7 @@ enum GrokBotButton {
         } else {
             lookAway()
             drag = SootyDrag(); view?.lean(nil)
-            (panel?.contentView as? GrokBotButtonView)?.stopAnimating()
+            if stopsAnimating(orderedIn: panel?.isVisible == true, staysVisible: machine.staysVisible) { view?.stopAnimating() }
         }
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 1.2
         if moved {
@@ -2155,6 +2158,8 @@ enum GrokBotSelfTest {
             && chordEvents[4].flags.rawValue == chordFlags.rawValue
             && chordEvents.last?.flags.rawValue == 0
         log("chord device bits ctrl=0x1 shift=0x2 cmd=0x8 opt=0x20 ok=\(chordOK)")
+
+        log("keeps moving while it fades in ok=\(!GrokBotButton.stopsAnimating(orderedIn: true, staysVisible: true) && GrokBotButton.stopsAnimating(orderedIn: false, staysVisible: true) && GrokBotButton.stopsAnimating(orderedIn: true, staysVisible: false))")
 
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = GrokBotButton.size
