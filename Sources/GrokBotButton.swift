@@ -634,7 +634,8 @@ enum GrokBotButton {
     private static var glintHolding = false
     private static var parked: GrokBotAnchor?
     private static var thinkUntil = Date.distantPast
-    private static var lastStart = Date.distantPast
+    /// Uptime, so setting the clock back can't swallow clicks.
+    private static var lastStart = -TimeInterval.infinity
     /// Counts how often it was switched off, so what a click left pending doesn't reach into the next time.
     private static var runs = 0
     /// Counts the glides, so one that was cut short doesn't end the next one.
@@ -999,14 +1000,14 @@ enum GrokBotButton {
 
     /// Starts `picked`, or the default when nothing was picked.
     static func trigger(_ picked: Assistant? = nil) {
-        guard Date().timeIntervalSince(lastStart) > doubleClick else { return }
+        guard ProcessInfo.processInfo.systemUptime - lastStart > doubleClick else { return }
         // Without its app a shortcut or an address would land somewhere else.
         guard let assistant = picked ?? clickStarts, availableAssistants.contains(assistant) else {
             let text = picked.map { "\($0.title) isn't installed" } ?? AssistantLauncher.nothingToStartHere.toast
             if test != nil { test?.said.append(text) } else { Toast.show(text) }
             return
         }
-        lastStart = Date()
+        lastStart = ProcessInfo.processInfo.systemUptime
         Diag.log("grok: trigger() \(assistant.rawValue)")
         cancelBlink()
         view?.setMood(.surprised)
