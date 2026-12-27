@@ -1667,7 +1667,7 @@ private final class GrokBotButtonView: NSView {
             guard calling != oldValue else { return }
             phonesAt = CACurrentMediaTime() + 0.2
             if calling { paint() }
-            if window?.isVisible == true { startAnimating() }
+            if window?.isVisible == true { startAnimating() } else { phones = calling ? 1 : 0 }
         }
     }
     private let phonesLayer = CALayer()
@@ -1751,6 +1751,7 @@ private final class GrokBotButtonView: NSView {
         animTimer?.invalidate()
         animTimer = nil
         stopLoops()
+        phones = calling ? 1 : 0 // nothing is left to move them there
         glideX = 0
         glideY = 0
         glideUntil = 0
@@ -2457,6 +2458,12 @@ enum GrokBotSelfTest {
         let breathOK = maxBob <= 2.0 + 0.001 && maxBreath <= 0.015 + 0.0001
             && GrokBotGlobe.breathPeriod >= 3 && GrokBotGlobe.breathPeriod <= 4
         log("globe breath bob=\(String(format: "%.2f", maxBob)) scale=\(String(format: "%.3f", maxBreath)) period=\(GrokBotGlobe.breathPeriod) ok=\(breathOK)")
+
+        let unseen = GrokBotButtonView(frame: NSRect(x: 0, y: 0, width: GrokBotButton.panelSize, height: GrokBotButton.panelSize))
+        unseen.calling = true
+        let on = unseen.phones == 1
+        unseen.calling = false
+        log("hidden headphones follow the call ok=\(on && unseen.phones == 0)")
 
         let times = [0, 100, 500, 900, 3000].map { GrokBotButton.glideTime($0) }
         let timesOK = times == times.sorted() && abs(times[0] - 0.35) < 0.001 && times[1] < 0.45 && times[3] < 0.8 && times[4] == 0.8
