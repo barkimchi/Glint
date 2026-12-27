@@ -362,6 +362,11 @@ enum SootySelfTest {
         t = 9000; _ = look(5); t = 10
         log("a clock set back doesn't strand it ok=\(look(5).now)")
 
+        let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900), NSRect(x: 1440, y: 0, width: 1920, height: 1080)]
+        let there = NSRect(x: 2500, y: 600, width: 57, height: 57)
+        log("a circle on a connected screen is still there ok=\(GrokBotButton.stillOn(there, screens) && GrokBotButton.stillOn(NSRect(x: 0, y: 0, width: 57, height: 57), screens))")
+        log("one on a screen that was unplugged isn't ok=\(!GrokBotButton.stillOn(there, [screens[0]]) && !GrokBotButton.stillOn(there, []))")
+
         var s = GrokBotMachine()
         s.enable(); s.leave()
         let away = s.phase == .away && !s.staysVisible
@@ -604,6 +609,14 @@ enum SootySelfTest {
         GrokBotButton.test?.presentation = []
         await wait(1.4)
         log("on screen is back when the screen empties ok=\(again && whole() && GrokBotButton.circleOnScreen() == home && !GrokBotButton.isActing)")
+        // The screen it was on is gone by the time it comes back.
+        GrokBotButton.test?.presentation = [.fullScreen]
+        await rests()
+        GrokBotButton.test?.screens = []
+        GrokBotButton.test?.presentation = []
+        await wait(1.4)
+        log("on screen is placed again when its screen is gone ok=\(GrokBotButton.isVisible && whole())")
+        GrokBotButton.test?.screens = nil
         GrokBotButton.test?.presentation = [.fullScreen]
         GrokBotButton.test?.pointer = NSPoint(x: c.midX, y: c.midY)
         await wait(4.6)

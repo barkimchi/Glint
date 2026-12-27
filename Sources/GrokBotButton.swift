@@ -634,6 +634,8 @@ struct GrokBotTestInput {
     var held: NSRect?
     var calling = false
     var presentation: NSApplication.PresentationOptions = []
+    /// The connected screens, to pretend one was unplugged.
+    var screens: [NSRect]?
 }
 
 @MainActor
@@ -1204,13 +1206,19 @@ enum GrokBotButton {
         }
     }
 
+    /// Its middle is on one of these screens. A display can be unplugged while Sooty is away.
+    static func stillOn(_ circle: NSRect, _ screens: [NSRect]) -> Bool {
+        screens.contains { NSMouseInRect(NSPoint(x: circle.midX, y: circle.midY), $0, false) }
+    }
+
     private static func comeHome() {
         machine.back()
         if glintBusy { machine.busy(); return } // then it's back when Glint is done, as always
         guard let p = panel else { return }
         lookAway() // nobody came closer
         lastMove = Date() // the ordinary rules go on after the usual pause, from where it is
-        fadeIn(p)
+        let screens = test?.screens ?? NSScreen.screens.map(\.frame)
+        if stillOn(p.frame.insetBy(dx: pad, dy: pad), screens) { fadeIn(p) } else { reveal(at: pointer, fade: true) }
     }
 
     /// Seconds since a key last went down anywhere. Needs no permission, and says when, never which.
