@@ -422,7 +422,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text(assistants.isEmpty ? "Sooty starts Grok Bot's Point and Chat, or Skydive in the ChatGPT app. Neither is on this Mac, so there is nothing to start." : grokMovementHelp)
+                Text(assistants.isEmpty ? "Sooty starts Grok Bot's Point and Chat, or Skydive in the ChatGPT app. \(AssistantLauncher.nothingToStartHere.why), so there is nothing to start." : grokMovementHelp)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {

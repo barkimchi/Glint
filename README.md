@@ -167,7 +167,7 @@ Esc cancels any selection. Change any shortcut in Settings.
 - **Permissions**: Screen Recording for everything. Accessibility for full-page and scrolling capture, keystrokes, the middle-click and three-finger-click popup, and starting Grok Bot. Microphone only if you turn it on. Trackpad edges need nothing extra.
 - **Middle click**: while the popup is on, Glint takes the middle button system-wide. Turn it off from the menu bar.
 - **Three-finger click**: pressing the trackpad down with three fingers opens the popup too. Turn it off in Settings > Trackpad. It stays off while macOS's Three Finger Drag is on.
-- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in the menu bar or Settings > Sooty, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
+- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in the menu bar or Settings > Sooty, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. Skydive needs macOS 26 and a current ChatGPT app. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
 - **Files**: screenshots save to Desktop/Glint Screenshots by default. History lives in `~/Library/Application Support/Glint/History`.
 </details>
 

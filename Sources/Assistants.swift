@@ -47,6 +47,25 @@ enum AssistantLauncher {
         return FileManager.default.fileExists(atPath: chatGPT.appendingPathComponent("Contents/Resources/Skydive.app").path)
     }
 
+    /// What to say when a click has nothing to start: a short line for the toast, and why for Settings.
+    static func nothingToStart(chatGPT: URL?, newEnough: Bool) -> (toast: String, why: String) {
+        if !newEnough {
+            return ("Skydive needs macOS 26. Install Grok Bot to use Sooty",
+                    "Skydive needs macOS 26 and Grok Bot isn't on this Mac")
+        }
+        if chatGPT != nil, !hasSkydive(chatGPT) {
+            return ("Update ChatGPT for Skydive, or install Grok Bot",
+                    "This ChatGPT app is too old for Skydive and Grok Bot isn't on this Mac")
+        }
+        return ("Install Grok Bot or ChatGPT to use Sooty", "Neither is on this Mac")
+    }
+
+    static var nothingToStartHere: (toast: String, why: String) {
+        var newEnough = false
+        if #available(macOS 26, *) { newEnough = true }
+        return nothingToStart(chatGPT: chatGPT, newEnough: newEnough)
+    }
+
     enum SkydiveRoute: Equatable { case reopen(URL), link }
 
     /// Skydive keeps running in the background once ChatGPT has started it, and reopening its own app shows
@@ -180,6 +199,10 @@ enum AssistantSelfTest {
         let without = AssistantLauncher.hasSkydive(app)
         try? fm.createDirectory(at: app.appendingPathComponent("Contents/Resources/Skydive.app"), withIntermediateDirectories: true)
         let with = AssistantLauncher.hasSkydive(app)
+        let old = AssistantLauncher.nothingToStart(chatGPT: app.appendingPathComponent("Old.app"), newEnough: true)
+        let early = AssistantLauncher.nothingToStart(chatGPT: app, newEnough: false)
+        let none = AssistantLauncher.nothingToStart(chatGPT: nil, newEnough: true)
+        log("says why Skydive can't start ok=\(early.toast.contains("macOS 26") && early.why.contains("macOS 26") && old.toast.contains("Update ChatGPT") && old.why.contains("too old") && none.why == "Neither is on this Mac")")
         try? fm.removeItem(at: app.deletingLastPathComponent())
         log("skydive found only inside ChatGPT ok=\(!without && with && !AssistantLauncher.hasSkydive(nil)) here=\(Assistant.skydive.isAvailable)")
 

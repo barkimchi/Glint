@@ -1002,7 +1002,7 @@ enum GrokBotButton {
         guard Date().timeIntervalSince(lastStart) > doubleClick else { return }
         // Without its app a shortcut or an address would land somewhere else.
         guard let assistant = picked ?? clickStarts, availableAssistants.contains(assistant) else {
-            let text = picked.map { "\($0.title) isn't installed" } ?? "Install Grok Bot or ChatGPT to use Sooty"
+            let text = picked.map { "\($0.title) isn't installed" } ?? AssistantLauncher.nothingToStartHere.toast
             if test != nil { test?.said.append(text) } else { Toast.show(text) }
             return
         }
