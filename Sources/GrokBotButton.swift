@@ -738,7 +738,7 @@ enum GrokBotButton {
             distanceMenu.addItem(it)
         }
         distance.submenu = distanceMenu
-        menu.addItem(distance)
+        if GrokBotSettings.movement != .stagnant { menu.addItem(distance) } // stagnant stays where it is put
 
         let delay = NSMenuItem(title: "Follow Delay", action: nil, keyEquivalent: "")
         let delayMenu = NSMenu()
@@ -2215,6 +2215,8 @@ enum GrokBotSelfTest {
         log("distance default ok=\(unknownOK && GrokBotSettings.distance == .normal && GrokBotButton.offset == 30)")
         GrokBotSettings.d.set(GrokBotMovement.stagnant.rawValue, forKey: "grok.movement")
         log("distance stagnant mood ok=\(GrokBotButton.restDistance == .infinity)")
+        let parkedTitles = GrokBotButton.makeContextMenu(available: [.grokBot]).items.map(\.title)
+        log("menu stagnant has no distance ok=\(!parkedTitles.contains("Distance") && parkedTitles.contains("Movement"))")
         GrokBotSettings.d.removeObject(forKey: "grok.movement")
 
         var m = GrokBotMachine()
