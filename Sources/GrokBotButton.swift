@@ -1155,9 +1155,13 @@ enum GrokBotButton {
     static var noteFrame: NSRect? { showing.map { $0.panel.frame.insetBy(dx: SootyNoteView.pad, dy: SootyNoteView.pad) } }
     static func pressNote() { _ = showing?.view.accessibilityPerformPress() }
 
+    static var couldOffer: Bool { !manners.isFaded && !alone.calling && !SootyHint.quiet(at: today) }
+
+    private static var today: Date { Date().addingTimeInterval(test?.ahead ?? 0) }
+
     /// Reads a screenshot for an offer, only if Sooty could make one.
     private static func read(_ img: CGImage) {
-        guard tick != nil, !manners.isFaded, !alone.calling,
+        guard tick != nil, couldOffer,
               SootyOffer.tallEnough(pixels: img.height, scale: Front.pointerScreen?.backingScaleFactor ?? 2) else { return }
         squintsThen = alone.squints
         let ticket = offer.shot(at: uptime)
@@ -1183,12 +1187,13 @@ enum GrokBotButton {
         }
     }
 
-    private static func offering(_ text: String) -> SootyNote {
+    static func offering(_ text: String) -> SootyNote {
         SootyNote(symbol: "doc.on.doc", text: "Copy its text", stays: 6, click: {
+            SootyHint.taken()
             copy(text)
             view?.play(.near)
             return SootyNote(symbol: "checkmark", text: "Copied", stays: 1.1)
-        })
+        }, ranOut: { SootyHint.leftAlone(at: today) })
     }
 
     private static func copy(_ text: String) {

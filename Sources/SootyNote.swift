@@ -183,3 +183,33 @@ final class SootyNotePanel: NSPanel {
         contentView = view
     }
 }
+
+/// Takes a hint: with this many offers in a row left alone, Sooty offers nothing more until tomorrow, and says
+/// nothing about it. Saved with the button's settings, so a restart doesn't forget.
+@MainActor
+enum SootyHint {
+    static let enough = 2
+    private static let count = "sooty.ignored", day = "sooty.quietOn"
+
+    /// An offer stayed as long as it does and nobody took it.
+    static func leftAlone(at now: Date) {
+        guard !quiet(at: now) else { return }
+        let left = GrokBotSettings.d.integer(forKey: count) + 1
+        GrokBotSettings.d.set(left, forKey: count)
+        if left >= enough { GrokBotSettings.d.set(now, forKey: day) }
+    }
+
+    /// One was taken, so the count starts over.
+    static func taken() {
+        GrokBotSettings.d.removeObject(forKey: count)
+        GrokBotSettings.d.removeObject(forKey: day)
+    }
+
+    /// Only on the day it went quiet. Any other day, later or with the clock set back, starts from zero.
+    static func quiet(at now: Date) -> Bool {
+        guard let since = GrokBotSettings.d.object(forKey: day) as? Date else { return false }
+        if Calendar.current.isDate(since, inSameDayAs: now) { return true }
+        taken()
+        return false
+    }
+}

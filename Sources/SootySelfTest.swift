@@ -13,7 +13,7 @@ enum SootySelfTest {
         GrokBotSettings.d = UserDefaults(suiteName: suite)!
         faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades(); leaves()
         if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures); noteSheet(pictures) }
-        notes()
+        notes(); hints()
         Task { @MainActor in
             await reading()
             // `--off-screen` in front of the flag leaves out what shows on the screen, for while that's being recorded.
@@ -709,6 +709,19 @@ enum SootySelfTest {
         GrokBotButton.pressNote()
         await wait(3)
         log("on screen holds still while the note shows, and floats over afterwards ok=\(still && GrokBotButton.circleOnScreen() != held)")
+
+        SootyHint.taken()
+        await shoot(words)
+        await shoot(words) // replaces the first, which doesn't count
+        await wait(5.5)
+        await shoot(words)
+        let second = shows()
+        await wait(5.5)
+        await shoot(words)
+        log("on screen stops offering after two notes left alone ok=\(second && GrokBotButton.note == nil) second=\(second)")
+        GrokBotButton.test?.ahead += 86_400
+        await shoot(words)
+        log("on screen offers again the next day ok=\(shows())")
         GrokBotButton.stop()
     }
 
@@ -792,6 +805,63 @@ enum SootySelfTest {
         guard !view.bounds.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: rep)
         return rep.tiffRepresentation
+    }
+
+    // MARK: Taking a hint
+
+    private static func hints() {
+        func forget() { GrokBotSettings.d.removePersistentDomain(forName: suite) }
+        /// This day or a later one, at this hour.
+        func at(_ hour: Int, day: Int = 0, minute: Int = 0) -> Date {
+            let start = Calendar.current.date(from: DateComponents(year: 2030, month: 5, day: 14 + day, hour: hour, minute: minute))!
+            return start
+        }
+        func quiet(_ when: Date) -> Bool { SootyHint.quiet(at: when) }
+
+        forget()
+        SootyHint.leftAlone(at: at(9))
+        let once = quiet(at(9, minute: 1))
+        SootyHint.leftAlone(at: at(11))
+        log("quiet after two notes left alone, not after one ok=\(!once && quiet(at(11, minute: 1)))")
+        log("and still quiet that evening ok=\(quiet(at(23, minute: 59)))")
+        log("offers again after midnight ok=\(!quiet(at(0, day: 1, minute: 1)))")
+        SootyHint.leftAlone(at: at(9, day: 1))
+        log("and starts from zero then ok=\(!quiet(at(9, day: 1, minute: 1)))")
+
+        forget()
+        SootyHint.leftAlone(at: at(9))
+        SootyHint.taken()
+        SootyHint.leftAlone(at: at(10))
+        let between = quiet(at(10, minute: 1))
+        SootyHint.leftAlone(at: at(11))
+        log("taking one in between starts the count over ok=\(!between && quiet(at(11, minute: 1)))")
+
+        forget()
+        SootyHint.leftAlone(at: at(9, day: 3)); SootyHint.leftAlone(at: at(10, day: 3))
+        log("a clock set back doesn't keep it quiet ok=\(quiet(at(11, day: 3)) && !quiet(at(9, day: 1)) && !quiet(at(9, day: 1, minute: 5)))")
+
+        // What the offer itself counts. One that's replaced or swept away is just dropped, and nothing is called.
+        forget()
+        GrokBotButton.test = GrokBotTestInput(pointer: .zero)
+        var offers = (0..<3).map { GrokBotButton.offering("words \($0)") }
+        offers[0].ranOut()
+        offers.removeAll()
+        let replaced = !quiet(Date())
+        GrokBotButton.offering("words").ranOut()
+        log("a note that ran out counts, a dropped one doesn't ok=\(replaced && quiet(Date()))")
+        log("nothing is read while quiet ok=\(!GrokBotButton.couldOffer)")
+        GrokBotButton.test?.ahead = 86_400 * 2
+        log("and is again later ok=\(GrokBotButton.couldOffer)")
+        forget()
+        GrokBotButton.test?.ahead = 0
+        let first = GrokBotButton.offering("one"), second = GrokBotButton.offering("two"), third = GrokBotButton.offering("three")
+        first.ranOut()
+        let done = second.click?()
+        done?.ranOut()
+        third.ranOut()
+        log("a click resets it, and Copied running out doesn't count ok=\(!quiet(Date()) && done?.text == "Copied" && GrokBotButton.test?.copied == ["two"])")
+        GrokBotButton.test = nil
+        forget()
     }
 
     // MARK: Reading a screenshot
