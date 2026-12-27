@@ -162,8 +162,9 @@ struct WhatsNew {
     static let notes: [String: WhatsNew] = [
         "0.3.0": WhatsNew(headline: "Sooty notices more", features: [
             Feature(title: "Good company", body: "Sooty smiles when you come close, squints after a screenshot, leans away from dragged windows and wears headphones on calls. Not on yet? Settings > Sooty.", media: "sooty:call"),
-            Feature(title: "Pick what a click starts", body: "With both Grok Bot and Skydive (in the ChatGPT app), right-click Sooty and choose Click Starts.", media: "sf:cursorarrow.click.2"),
-            Feature(title: "Closer or farther", body: "Sooty has four distances from your pointer. Right-click it, or go to Settings > Sooty.", media: "sf:arrow.left.and.right"),
+            Feature(title: "Out of your way", body: "It fades while you type and leaves when an app fills the screen. Move the pointer and it's back.", media: "sf:keyboard"),
+            Feature(title: "Copy its text", body: "Take a screenshot that's mostly words and Sooty offers to copy them. Read on your Mac only. Turn it off in Settings > Sooty.", media: "sf:doc.on.doc.fill"),
+            Feature(title: "Yours to place", body: "Drag it and it stays. Right-click for how close it follows, and what a click starts if you have both Grok Bot and Skydive.", media: "sf:hand.draw.fill"),
         ]),
         "0.2.10": WhatsNew(headline: "The Grok Bot button has a face", features: [
             Feature(title: "A character by your pointer", body: "If you have Grok Bot, it floats near your pointer. Click it to open Point and Chat. It gets curious when you come close and thinks after a click.", media: "sooty:mood"),

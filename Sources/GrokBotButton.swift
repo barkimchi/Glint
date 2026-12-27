@@ -28,6 +28,12 @@ enum GrokBotSettings {
         set { d.set(newValue, forKey: "grok.enabled"); GrokBotButton.apply() }
     }
 
+    /// Whether Sooty may offer the text in a screenshot. Off, no screenshot is read for it.
+    static var offersText: Bool {
+        get { d.object(forKey: "sooty.offersText") as? Bool ?? true }
+        set { d.set(newValue, forKey: "sooty.offersText"); if !newValue { GrokBotButton.dropOffer() } }
+    }
+
     static let delayChoices: [(Double, String)] = [(0.3, "0.3 s"), (0.5, "0.5 s"), (1.0, "1.0 s"), (1.5, "1.5 s")]
 
     static var delay: Double {
@@ -714,9 +720,7 @@ enum GrokBotButton {
     static var eyes: SootyEyes? { view?.eyes }
     /// Glint took a screenshot. With the picture, Sooty may offer its text.
     static func snapped(_ img: CGImage? = nil) {
-        // The newest screenshot is the only one on offer.
-        dropNote()
-        offer.drop()
+        dropOffer() // the newest screenshot is the only one on offer
         if !manners.isFaded { alone.snapped(at: clock) }
         if let img { read(img) }
     }
@@ -1158,7 +1162,10 @@ enum GrokBotButton {
     static var noteFrame: NSRect? { showing.map { $0.panel.frame.insetBy(dx: SootyNoteView.pad, dy: SootyNoteView.pad) } }
     static func pressNote() { _ = showing?.view.accessibilityPerformPress() }
 
-    static var couldOffer: Bool { !manners.isFaded && !alone.calling && !SootyHint.quiet(at: today) }
+    static var couldOffer: Bool { GrokBotSettings.offersText && !manners.isFaded && !alone.calling && !SootyHint.quiet(at: today) }
+
+    /// The offer that shows and one still being read, both forgotten.
+    static func dropOffer() { dropNote(); offer.drop() }
 
     private static var today: Date { Date().addingTimeInterval(test?.ahead ?? 0) }
 

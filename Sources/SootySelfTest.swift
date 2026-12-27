@@ -1007,6 +1007,11 @@ enum SootySelfTest {
         log("nothing is read while quiet ok=\(!GrokBotButton.couldOffer)")
         GrokBotButton.test?.ahead = 86_400 * 2
         log("and is again later ok=\(GrokBotButton.couldOffer)")
+        let on = GrokBotSettings.offersText
+        GrokBotSettings.offersText = false
+        let off = !GrokBotButton.couldOffer
+        GrokBotSettings.offersText = true
+        log("the offer can be turned off ok=\(on && off && GrokBotButton.couldOffer)")
         forget()
         GrokBotButton.test?.ahead = 0
         let first = GrokBotButton.offering("one"), second = GrokBotButton.offering("two"), third = GrokBotButton.offering("three")

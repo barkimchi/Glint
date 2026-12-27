@@ -294,6 +294,7 @@ struct SettingsView: View {
     @State private var grokMovement = GrokBotSettings.movement
     @State private var grokDistance = GrokBotSettings.distance
     @State private var grokColor = GrokBotSettings.color
+    @State private var sootyOffers = GrokBotSettings.offersText
     @State private var assistants = Assistant.available
     @State private var assistant = GrokBotButton.clickStarts
     @State private var grokShortcut = GrokBotSettings.shortcut
@@ -406,6 +407,10 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    Toggle("Offer to copy the text in a screenshot", isOn: $sootyOffers)
+                        .onChange(of: sootyOffers) { _, v in GrokBotSettings.offersText = v }
+                    Text("When a screenshot is mostly words, Sooty shows a small Copy its text note. The text is read on this Mac and forgotten when the note goes.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if hasGrokBot {
                         Text(grokSourceLabel).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Text(grokMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -86,6 +86,10 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 Sooty, the small character by your pointer, is on by default when Grok Bot is installed. Otherwise turn it on in the menu bar or Settings > Sooty. It **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
 
+It also **gets out of your way**. It fades while you type and lets clicks through, and leaves when an app or a slide show fills the screen. Move the pointer and it's back. With Accessibility on, it moves off the line you're typing on too.
+
+Take a screenshot that's mostly words and Sooty offers to **copy its text**. Ignore two offers and it stops until tomorrow.
+
 **Drag it** and it stays where you put it. **Right-click it** to have it follow you again, or to choose how close it stays to your pointer. If you have both Grok Bot and Skydive (in the ChatGPT app), you can also pick what a click starts.
 
 <br>
@@ -167,7 +171,7 @@ Esc cancels any selection. Change any shortcut in Settings.
 - **Permissions**: Screen Recording for everything. Accessibility for full-page and scrolling capture, keystrokes, the middle-click and three-finger-click popup, and starting Grok Bot. Microphone only if you turn it on. Trackpad edges need nothing extra.
 - **Middle click**: while the popup is on, Glint takes the middle button system-wide. Turn it off from the menu bar.
 - **Three-finger click**: pressing the trackpad down with three fingers opens the popup too. Turn it off in Settings > Trackpad. It stays off while macOS's Three Finger Drag is on.
-- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in the menu bar or Settings > Sooty, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. Skydive needs macOS 26 and a current ChatGPT app. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
+- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in the menu bar or Settings > Sooty, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. To offer a screenshot's text, Glint reads your screenshots on your Mac while Sooty is on; the text is never saved or sent, and is forgotten when the note goes. Turn that off in Settings > Sooty. To fade while you type, it only sees when a key was last pressed, never which one. To move off your line, it asks the app in front where the text cursor is, never what you wrote. Skydive needs macOS 26 and a current ChatGPT app. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
 - **Files**: screenshots save to Desktop/Glint Screenshots by default. History lives in `~/Library/Application Support/Glint/History`.
 </details>
 
