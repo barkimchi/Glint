@@ -239,7 +239,8 @@ enum GrokBotSettings {
 
 /// Follow state. Kept separate from the panel so `--grok-button-selftest` can step it.
 struct GrokBotMachine: Equatable {
-    enum Phase: String { case hidden, shown, waiting, suppressed, busy }
+    /// `away`: gone while something fills the screen.
+    enum Phase: String { case hidden, shown, waiting, suppressed, busy, away }
 
     var phase: Phase = .hidden
     var hovering = false
@@ -253,6 +254,7 @@ struct GrokBotMachine: Equatable {
     }
 
     mutating func moved(onButton: Bool, towardButton: Bool) {
+        if phase == .away { return }
         hovering = onButton
         if phase == .suppressed {
             hovering = false
@@ -268,7 +270,8 @@ struct GrokBotMachine: Equatable {
     /// Glint capture, recording, popup, editor, picker, or onboarding.
     mutating func busy() {
         hovering = false
-        if phase != .suppressed { phase = .busy }
+        // One that's away stays away: Glint being done doesn't empty the screen.
+        if phase != .suppressed && phase != .away { phase = .busy }
     }
 
     mutating func releaseBusy() {
@@ -286,6 +289,17 @@ struct GrokBotMachine: Equatable {
 
     mutating func reappear() {
         if phase == .suppressed { phase = .waiting }
+    }
+
+    /// Only from where it shows: a click or Glint being busy has it out of the way already.
+    mutating func leave() {
+        guard staysVisible else { return }
+        hovering = false
+        phase = .away
+    }
+
+    mutating func back() {
+        if phase == .away { phase = .waiting }
     }
 
     mutating func disable() {
@@ -619,6 +633,7 @@ struct GrokBotTestInput {
     /// The window the pointer holds.
     var held: NSRect?
     var calling = false
+    var presentation: NSApplication.PresentationOptions = []
 }
 
 @MainActor
@@ -1122,6 +1137,7 @@ enum GrokBotButton {
         hearCall()
         let mouse = pointer
         mindTyping(mouse)
+        mindScreen(mouse)
         if isVisible, manners.isFaded {
             lookAway() // nothing sets it off, and nothing is saved up for later
             drag = SootyDrag()
@@ -1174,6 +1190,27 @@ enum GrokBotButton {
             manners.keys(at: uptime, free: !isClickingButton && !isDraggingButton && !isMenuOpen, sinceKey: sinceKey)
         }
         if manners.isFaded != was { showFade() }
+    }
+
+    /// Gone while something fills the screen and the pointer rests, and back where it was as soon as either ends.
+    private static func mindScreen(_ mouse: NSPoint) {
+        let full = manners.filled(at: uptime) { fills(test?.presentation ?? NSApp.currentSystemPresentationOptions) }
+        if machine.phase == .away {
+            if !full { comeHome() }
+        } else if full, machine.staysVisible, !glintBusy, !isClickingButton, !isDraggingButton, !isMenuOpen, !pointerOnButton(mouse) {
+            machine.leave()
+            idleWork?.cancel(); idleWork = nil
+            hide(animated: true)
+        }
+    }
+
+    private static func comeHome() {
+        machine.back()
+        if glintBusy { machine.busy(); return } // then it's back when Glint is done, as always
+        guard let p = panel else { return }
+        lookAway() // nobody came closer
+        lastMove = Date() // the ordinary rules go on after the usual pause, from where it is
+        fadeIn(p)
     }
 
     /// Seconds since a key last went down anywhere. Needs no permission, and says when, never which.
@@ -1275,11 +1312,17 @@ enum GrokBotButton {
     }
     private static var nextIdle = Date.distantPast
 
+    /// Something fills the screen: an app in full screen, or a slide show, which hides the menu bar and the Dock.
+    /// Ones that only hide until the pointer comes don't count.
+    static func fills(_ o: NSApplication.PresentationOptions) -> Bool {
+        o.contains(.fullScreen) || o.isSuperset(of: [.hideMenuBar, .hideDock])
+    }
+
     private static func scene() -> SootyAlone.Scene {
         if let test { return test.scene }
         let login = CGSessionCopyCurrentDictionary() as? [String: Any]
         if login?["CGSSessionScreenIsLocked"] as? Bool == true || login?[kCGSessionOnConsoleKey as String] as? Bool == false { return .locked }
-        return NSApp.currentSystemPresentationOptions.contains(.fullScreen) ? .full : .here
+        return fills(NSApp.currentSystemPresentationOptions) ? .full : .here
     }
 
     private static func handleMove(_ mouse: NSPoint) {
@@ -1317,6 +1360,8 @@ enum GrokBotButton {
             applyMovementAfterMenu = true
             return
         }
+        // Somebody is there, choosing, so one that's away comes back and waits its turn again.
+        if machine.phase == .away { machine.back(); manners.stirred(at: uptime) }
         reveal(at: pointer, fade: false)
     }
 

@@ -19,11 +19,17 @@ struct SootyManners {
     static let faded: CGFloat = 0.13
     static let fadeOut: TimeInterval = 0.25, fadeBack: TimeInterval = 0.16
 
+    /// The pointer has to rest this long before something filling the screen counts.
+    static let screenStill: TimeInterval = 3
+    /// The screen is asked about this often at most.
+    static let screenEvery: TimeInterval = 1
+
     /// Stays on through a pause to think, until the pointer moves.
     private(set) var isFaded = false
 
     private var spot: NSPoint?, movedAt: TimeInterval = 0
     private var asked: TimeInterval?
+    private var looked: TimeInterval?, full = false
     /// The first and the latest key of the streak, and how many were seen.
     private var first: TimeInterval = 0, last: TimeInterval?, count = 0
 
@@ -56,6 +62,20 @@ struct SootyManners {
         guard let last, count >= Self.streakKeys, now - first >= Self.streakAge else { return false }
         return now >= last && now - last < Self.typingFor
     }
+
+    /// True while something fills the screen and the pointer has been resting. `ask` is how the screen is now, and is
+    /// only asked once the pointer rests.
+    mutating func filled(at now: TimeInterval, ask: () -> Bool) -> Bool {
+        guard now - movedAt >= Self.screenStill else { full = false; return false }
+        if looked.map({ now < $0 || now - $0 >= Self.screenEvery - 0.001 }) ?? true {
+            looked = now
+            full = ask()
+        }
+        return full
+    }
+
+    /// Somebody is there, though the pointer hasn't moved: the rest starts over.
+    mutating func stirred(at now: TimeInterval) { movedAt = now; full = false }
 
     /// Sooty was hidden, or is on its way back for a reason of its own.
     mutating func shown() { isFaded = false }

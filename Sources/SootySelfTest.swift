@@ -11,7 +11,7 @@ enum SootySelfTest {
     static func run(pictures: URL?) {
         UserDefaults.standard.removePersistentDomain(forName: suite)
         GrokBotSettings.d = UserDefaults(suiteName: suite)!
-        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades()
+        faces(); acts(); smiles(); welcomes(); flashes(); drags(); calls(); fades(); leaves()
         if let pictures { sheet(pictures); leaning(pictures); phones(pictures); row(pictures) }
         Task { @MainActor in
             // `--off-screen` in front of the flag leaves out what shows on the screen, for while that's being recorded.
@@ -322,6 +322,71 @@ enum SootySelfTest {
         log("a clock set back doesn't strand it ok=\(!stale && d.m.isFaded)")
     }
 
+    // MARK: Something fills the screen
+
+    private static func leaves() {
+        log("full screen fills it ok=\(GrokBotButton.fills([.fullScreen]) && GrokBotButton.fills([.fullScreen, .autoHideMenuBar, .autoHideDock]))")
+        log("so does a slide show ok=\(GrokBotButton.fills([.hideMenuBar, .hideDock]))")
+        let other: [NSApplication.PresentationOptions] = [[], [.hideDock], [.hideMenuBar], [.autoHideMenuBar, .autoHideDock], [.autoHideDock, .hideMenuBar]]
+        log("hiding one of the bars, or both by themselves, doesn't ok=\(other.allSatisfy { !GrokBotButton.fills($0) })")
+
+        /// Twenty looks a second for `seconds`, with the screen `full` or not. Gives back when it first and last found it filled.
+        var m = SootyManners(), t: TimeInterval = 0, asks = 0, spot = NSPoint.zero
+        func look(_ seconds: TimeInterval, full: Bool = true) -> (first: TimeInterval?, now: Bool) {
+            var first: TimeInterval?, now = false
+            let from = t
+            for _ in 0..<Int((seconds * 20).rounded()) {
+                t += 0.05
+                m.pointer(spot, at: t)
+                now = m.filled(at: t) { asks += 1; return full }
+                if now, first == nil { first = t - from }
+            }
+            return (first, now)
+        }
+        let early = look(2.9)
+        log("not asked until the pointer has rested ok=\(early.first == nil && asks == 0)")
+        let then = look(5)
+        log("filled once it has rested three seconds ok=\(then.now && then.first.map { $0 < 0.3 } == true) asked=\(asks)")
+        asks = 0; _ = look(10)
+        log("asked once a second at most ok=\(asks > 5 && asks <= 10) \(asks) times in 10 s")
+        spot.x = 1; let jitter = look(0.1).now
+        spot.x = 30; let moved = look(0.05).now
+        log("over at once when the pointer moves, not for a jitter ok=\(jitter && !moved)")
+        _ = look(4)
+        let gone = look(1.05, full: false)
+        log("over within a second of the screen emptying ok=\(!gone.now)")
+        _ = look(4)
+        m.stirred(at: t)
+        let chosen = look(2.9), after = look(1.2)
+        log("somebody choosing something counts like a move ok=\(chosen.first == nil && after.now)")
+        t = 9000; _ = look(5); t = 10
+        log("a clock set back doesn't strand it ok=\(look(5).now)")
+
+        var s = GrokBotMachine()
+        s.enable(); s.leave()
+        let away = s.phase == .away && !s.staysVisible
+        s.idleReady(); s.reappear(); s.releaseBusy(); s.moved(onButton: false, towardButton: false); s.moved(onButton: true, towardButton: true)
+        log("leaves, and nothing but coming back ends it ok=\(away && s.phase == .away && !s.hovering)")
+        s.busy(); s.releaseBusy()
+        log("Glint getting busy and free again doesn't bring it back ok=\(s.phase == .away)")
+        s.back()
+        log("back, it waits like after anything else ok=\(s.phase == .waiting)")
+        s.back(); s.idleReady(); s.back()
+        let shown = s.phase == .shown
+        s.click(); s.leave()
+        let clicked = s.phase == .suppressed
+        s.reappear(); s.busy(); s.leave()
+        let busy = s.phase == .busy
+        s.disable(); s.leave()
+        log("doesn't leave after a click, while Glint is busy or when off ok=\(shown && clicked && busy && s.phase == .hidden)")
+        s.enable(); s.leave(); s.disable()
+        let off = s.phase == .hidden
+        s.enable(); s.leave(); s.enable()
+        let on = s.phase == .shown
+        s.leave(); s.click()
+        log("switched off and on, or clicked, it isn't away any more ok=\(off && on && s.phase == .suppressed)")
+    }
+
     // MARK: On a call
 
     private static func calls() {
@@ -514,6 +579,45 @@ enum SootySelfTest {
         GrokBotButton.test?.pointer = NSPoint(x: f.midX - 200, y: f.midY - 100)
         await wait(2)
         log("on screen stays faded when placed again, and floats back whole ok=\(moved && whole() && !GrokBotButton.isGliding) moved=\(moved)")
+
+        // A slide show starts, and the pointer rests.
+        GrokBotSettings.movement = .stagnant
+        await wait(0.5)
+        let home = GrokBotButton.circleOnScreen()
+        func rests() async { GrokBotButton.test?.pointer = away; await wait(4.6) }
+        GrokBotButton.test?.presentation = [.hideMenuBar, .hideDock]
+        GrokBotButton.test?.pointer = away
+        await wait(2)
+        let waits = GrokBotButton.isVisible
+        await wait(2.6)
+        let left = !GrokBotButton.isVisible && GrokBotButton.circleOnScreen() == nil
+        GrokBotButton.test?.busy = true
+        await wait(0.3)
+        GrokBotButton.test?.busy = false
+        await wait(0.5)
+        let still = !GrokBotButton.isVisible
+        GrokBotButton.test?.pointer = NSPoint(x: away.x + 20, y: away.y)
+        await wait(0.4)
+        log("on screen leaves a slide show, and is back where it was when the pointer moves ok=\(waits && left && still && whole() && GrokBotButton.circleOnScreen() == home) waits=\(waits) left=\(left) still=\(still)")
+        await rests()
+        let again = !GrokBotButton.isVisible
+        GrokBotButton.test?.presentation = []
+        await wait(1.4)
+        log("on screen is back when the screen empties ok=\(again && whole() && GrokBotButton.circleOnScreen() == home && !GrokBotButton.isActing)")
+        GrokBotButton.test?.presentation = [.fullScreen]
+        GrokBotButton.test?.pointer = NSPoint(x: c.midX, y: c.midY)
+        await wait(4.6)
+        let onIt = GrokBotButton.isVisible
+        await rests()
+        GrokBotButton.stop()
+        GrokBotButton.start()
+        await wait(0.5)
+        let restarted = GrokBotButton.isVisible && whole()
+        await rests()
+        GrokBotSettings.movement = .halfway
+        await wait(0.3)
+        log("on screen stays under the pointer, and switching it on or picking a movement shows it ok=\(onIt && restarted && GrokBotButton.isVisible) onIt=\(onIt) restarted=\(restarted)")
+        GrokBotButton.test?.presentation = []
         GrokBotButton.stop()
     }
 
