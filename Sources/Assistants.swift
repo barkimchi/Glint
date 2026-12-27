@@ -106,16 +106,22 @@ enum AssistantLauncher {
                     Diag.log("skydive: link error=\(problem ?? "none")")
                     if problem != nil { Toast.show(skydiveHelp); done?(false); return }
                     // ChatGPT takes the address even when Skydive was never set up. Skydive keeps running once it
-                    // has been, so its app missing well after a cold start means it didn't open.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                        MainActor.assumeIsolated {
-                            let running = runningSkydive != nil
-                            Diag.log("skydive: running=\(running)")
-                            if !running { Toast.show(skydiveHelp) }
-                            done?(running)
-                        }
-                    }
+                    // has been, so its app still missing after a slow cold start means it didn't open.
+                    awaitSkydive(seconds: 25, then: done)
                 }
+            }
+        }
+    }
+
+    /// Looks once a second, and says it didn't open only when the time is up.
+    private static func awaitSkydive(seconds left: Int, then done: ((Bool) -> Void)?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated {
+                let running = runningSkydive != nil
+                if !running, left > 1 { awaitSkydive(seconds: left - 1, then: done); return }
+                Diag.log("skydive: running=\(running)")
+                if !running { Toast.show(skydiveHelp) }
+                done?(running)
             }
         }
     }
@@ -130,7 +136,7 @@ enum SkydiveTest {
         let running = AssistantLauncher.runningSkydive != nil
         let before = windows(of: "com.openai.codex")
         AssistantLauncher.openSkydive { opened in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (running ? 2 : 8)) {
                 MainActor.assumeIsolated {
                     let after = windows(of: "com.openai.codex")
                     let panel = windows(of: AssistantLauncher.skydiveBundleID).contains { $0.hasSuffix("onscreen=true") }
