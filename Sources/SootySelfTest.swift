@@ -647,11 +647,24 @@ enum SootySelfTest {
         await types(1.8)
         let under = faint()
         GrokBotButton.test?.busy = true
-        await wait(0.4)
+        await wait(1) // long enough that the last key no longer counts as typing
         let out = !GrokBotButton.isVisible && !GrokBotButton.isFaded
         GrokBotButton.test?.busy = false
         await wait(0.5)
         log("on screen fades under a resting pointer, and is whole after being hidden ok=\(under && out && whole()) under=\(under) out=\(out)")
+
+        // Glint is done before they stop typing.
+        await types(1.8)
+        let faintFirst = faint()
+        GrokBotButton.test?.sinceKey = 0
+        GrokBotButton.test?.busy = true
+        await wait(0.4)
+        let wasHidden = !GrokBotButton.isVisible
+        GrokBotButton.test?.busy = false
+        await wait(0.7)
+        log("on screen comes back faded while they're still typing ok=\(faintFirst && wasHidden && faint()) faded=\(faintFirst) hidden=\(wasHidden)")
+        GrokBotButton.test?.sinceKey = 1000
+        await wait(1)
 
         GrokBotButton.test?.pointer = away
         await wait(1.3)
