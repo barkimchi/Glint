@@ -22,8 +22,8 @@ targets:
       properties:
         LSUIElement: true
         CFBundleDisplayName: Glint
-        CFBundleShortVersionString: "0.2.10"
-        CFBundleVersion: "20"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "21"
         SUFeedURL: "https://raw.githubusercontent.com/barkimchi/glint-app/master/appcast.xml"
         SUPublicEDKey: "oBidFPnsI1gc/DkdrkZRbErsCahlrjdRDibpGgw2iEo="
         SUEnableAutomaticChecks: true

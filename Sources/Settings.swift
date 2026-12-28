@@ -292,7 +292,11 @@ struct SettingsView: View {
     @State private var grokOn = GrokBotSettings.enabled
     @State private var grokDelay = GrokBotSettings.delay
     @State private var grokMovement = GrokBotSettings.movement
+    @State private var grokDistance = GrokBotSettings.distance
     @State private var grokColor = GrokBotSettings.color
+    @State private var sootyOffers = GrokBotSettings.offersText
+    @State private var assistants = Assistant.available
+    @State private var assistant = GrokBotButton.clickStarts
     @State private var grokShortcut = GrokBotSettings.shortcut
     @State private var grokSource = GrokBotSettings.resolvedShortcut().source
     @State private var grokManual = GrokBotSettings.hasManualShortcut
@@ -337,22 +341,39 @@ struct SettingsView: View {
                 Text("Glass blurs what's behind the popup, the edge widget and the screenshot pile.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            section("grok", "Grok Bot", "pause.circle", grokSummary) {
-                Toggle("Keep a floating Grok Bot button near the pointer", isOn: $grokOn)
+            section("grok", "Sooty", "face.smiling", grokSummary) {
+                Toggle("Keep Sooty on screen, one click from your assistant", isOn: $grokOn)
                     .onChange(of: grokOn) { _, v in GrokBotSettings.enabled = v }
                 if grokOn {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                        if assistants.count > 1 {
+                            GridRow {
+                                Text("Click starts").frame(width: 150, alignment: .leading)
+                                // Saves only what someone picks here, so a choice whose app is missing stays saved.
+                                Picker("", selection: Binding(get: { assistant }, set: { v in
+                                    assistant = v
+                                    if let v { GrokBotSettings.assistant = v }
+                                })) { ForEach(assistants) { Text($0.title).tag(Optional($0)) } }
+                                    .labelsHidden().frame(width: 160, alignment: .leading)
+                            }
+                        }
                         GridRow {
                             Text("Movement").frame(width: 150, alignment: .leading)
                             Picker("", selection: $grokMovement) { ForEach(GrokBotMovement.allCases) { Text($0.title).tag($0) } }
                                 .pickerStyle(.segmented).labelsHidden().frame(width: 240)
-                                .onChange(of: grokMovement) { _, v in GrokBotSettings.movement = v }
+                                .onChange(of: grokMovement) { _, v in if GrokBotSettings.movement != v { GrokBotSettings.movement = v } }
                         }
                         if grokMovement != .stagnant {
                             GridRow {
+                                Text("Distance").frame(width: 150, alignment: .leading)
+                                Picker("", selection: $grokDistance) { ForEach(GrokBotDistance.allCases) { Text($0.title).tag($0) } }
+                                    .labelsHidden().frame(width: 160, alignment: .leading) // four segments don't fit
+                                    .onChange(of: grokDistance) { _, v in GrokBotSettings.distance = v }
+                            }
+                            GridRow {
                                 Text("Pause delay").frame(width: 150, alignment: .leading)
                                 Picker("", selection: $grokDelay) { ForEach(GrokBotSettings.delayChoices, id: \.0) { Text($0.1).tag($0.0) } }
-                                    .labelsHidden().frame(width: 120)
+                                    .labelsHidden().frame(width: 160, alignment: .leading)
                                     .onChange(of: grokDelay) { _, v in GrokBotSettings.delay = v }
                             }
                         }
@@ -373,19 +394,27 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        GridRow {
-                            Text("Point and Chat")
-                            Button { startRecordingGrok() } label: {
-                                Text(recordingGrok ? "Press keys…" : grokShortcut.display)
-                                    .font(.system(.body, design: .rounded).monospacedDigit())
-                                    .frame(width: 120)
+                        if hasGrokBot {
+                            GridRow {
+                                Text("Point and Chat")
+                                Button { startRecordingGrok() } label: {
+                                    Text(recordingGrok ? "Press keys…" : grokShortcut.display)
+                                        .font(.system(.body, design: .rounded).monospacedDigit())
+                                        .frame(width: 120)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(recordingGrok ? .accentColor : nil)
                             }
-                            .buttonStyle(.bordered)
-                            .tint(recordingGrok ? .accentColor : nil)
                         }
                     }
-                    Text(grokSourceLabel).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text(grokMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Toggle("Offer to copy the text in a screenshot", isOn: $sootyOffers)
+                        .onChange(of: sootyOffers) { _, v in GrokBotSettings.offersText = v }
+                    Text("When a screenshot is mostly words, Sooty shows a small Copy its text note. The text is read on this Mac and forgotten when the note goes.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if hasGrokBot {
+                        Text(grokSourceLabel).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(grokMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack {
                         if grokManual {
                             Button("Use Grok Bot Shortcut") {
@@ -398,7 +427,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                Text(GrokBotSettings.isInstalled() ? grokMovementHelp : "Grok Bot isn't installed on this Mac. The button opens Grok Bot's Point and Chat, so without it there is nothing to open.")
+                Text(assistants.isEmpty ? "Sooty starts Grok Bot's Point and Chat, or Skydive in the ChatGPT app. \(AssistantLauncher.nothingToStartHere.why), so there is nothing to start." : grokMovementHelp)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("goto", "Go-to App", "arrow.up.forward.app", appName) {
@@ -548,7 +577,8 @@ struct SettingsView: View {
         .background(GeometryReader { g in Color.clear.preference(key: SettingsHeightKey.self, value: g.size.height) })
         .onPreferenceChange(SettingsHeightKey.self) { h in MainActor.assumeIsolated { SettingsWindow.fit(contentHeight: h) } }
         .onDisappear { stopRecording() }
-        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; grokColor = GrokBotSettings.color; refreshGrokShortcut() }
+        .onReceive(NotificationCenter.default.publisher(for: .sootyMovementChanged)) { _ in grokMovement = GrokBotSettings.movement }
+        .onAppear { grokOn = GrokBotSettings.enabled; grokDelay = GrokBotSettings.delay; grokMovement = GrokBotSettings.movement; grokDistance = GrokBotSettings.distance; grokColor = GrokBotSettings.color; refreshGrokShortcut() }
     }
 
     private var trackpadSummary: String {
@@ -566,17 +596,27 @@ struct SettingsView: View {
     }
 
     private var grokSummary: String {
-        grokOn ? "\(grokMovement.title) · \(grokShortcut.display)" : "Off"
+        grokOn ? [grokMovement.title, assistant?.title].compactMap { $0 }.joined(separator: " · ") : "Off"
+    }
+
+    private var hasGrokBot: Bool { assistants.contains(.grokBot) }
+
+    private var clickHelp: String {
+        switch assistant {
+        case .grokBot: return "Click it to send Grok Bot's Point and Chat shortcut, which needs Accessibility access."
+        case .skydive: return "Click it to open Skydive."
+        case nil: return ""
+        }
     }
 
     private var grokMovementHelp: String {
         switch grokMovement {
         case .following:
-            return "The button stays near the pointer and never takes focus. After a short pause it glides beside the cursor. Drag it to park it until the next move. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+            return "The button stays near the pointer and never takes focus. After a short pause it glides beside the cursor. Drag it and it stays where you put it: Movement changes to Stagnant. \(clickHelp)"
         case .halfway:
-            return "The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Drag it to park it on that half. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+            return "The button stays near the pointer and never takes focus. It stays parked while the pointer stays on the same half of the display, and glides over after a short pause once the pointer crosses to the other half or another display. Drag it and it stays where you put it: Movement changes to Stagnant. \(clickHelp)"
         case .stagnant:
-            return "The button stays where you leave it and never takes focus. Drag it to move it; the spot is remembered. Click it to send Grok Bot's Point and Chat shortcut. Needs Accessibility access."
+            return "The button stays where you leave it and never takes focus. Drag it to move it; the spot is remembered. \(clickHelp)"
         }
     }
 
@@ -589,6 +629,8 @@ struct SettingsView: View {
     }
 
     private func refreshGrokShortcut() {
+        assistants = Assistant.available // a recorded shortcut makes Grok Bot count as here
+        assistant = GrokBotButton.clickStarts
         let resolved = GrokBotSettings.resolvedShortcut()
         grokShortcut = resolved.shortcut
         grokSource = resolved.source

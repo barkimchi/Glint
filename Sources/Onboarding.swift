@@ -160,6 +160,12 @@ struct WhatsNew {
 
     /// Notes per version. Add an entry when a release has something worth showing; versions without one stay quiet.
     static let notes: [String: WhatsNew] = [
+        "0.3.0": WhatsNew(headline: "Sooty notices more", features: [
+            Feature(title: "Good company", body: "Sooty smiles when you come close, squints after a screenshot, leans away from dragged windows and wears headphones on calls. Not on yet? Settings > Sooty.", media: "sooty:call"),
+            Feature(title: "Out of your way", body: "It fades while you type and leaves when an app fills the screen. Move the pointer and it's back.", media: "sf:keyboard"),
+            Feature(title: "Copy its text", body: "Take a screenshot that's mostly words and Sooty offers to copy them. Read on your Mac only. Turn it off in Settings > Sooty.", media: "sf:doc.on.doc.fill"),
+            Feature(title: "Yours to place", body: "Drag it and it stays. Right-click for how close it follows, and what a click starts if you have both Grok Bot and Skydive.", media: "sf:hand.draw.fill"),
+        ]),
         "0.2.10": WhatsNew(headline: "The Grok Bot button has a face", features: [
             Feature(title: "A character by your pointer", body: "If you have Grok Bot, it floats near your pointer. Click it to open Point and Chat. It gets curious when you come close and thinks after a click.", media: "sooty:mood"),
             Feature(title: "Pick a color", body: "Cream, black, amber or sky. Right-click it, or go to Settings > Grok Bot.", media: "sooty:colors"),
@@ -249,6 +255,12 @@ private struct BundleMedia: NSViewRepresentable {
             v.image = NSImage(systemSymbolName: String(name.dropFirst(3)), accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
             v.contentTintColor = NSColor(srgbRed: 1, green: 0.698, blue: 0.102, alpha: 1)
+            v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
+            return v
+        }
+        if name == "sooty:call" { // the whole window, because the headphones are wider than Sooty
+            v.imageScaling = .scaleNone
+            v.image = GrokBotButton.whole(.amber, mood: .pleased, calling: true)
             v.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
             return v
         }

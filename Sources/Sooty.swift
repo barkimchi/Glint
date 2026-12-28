@@ -43,16 +43,21 @@ private extension NSColor {
 
 enum SootyMood: String, CaseIterable {
     case calm, curious, thinking, surprised
+    /// Made for Glint from the same parts.
+    case pleased, clench, peek
 
-    /// The pointer is this close to the middle when Sooty gets curious, and this far when that ends. A button
-    /// parked beside the pointer sits about 83 pt away, so it rests calm.
+    /// Nothing is going on, so it's free to do things by itself.
+    var isIdle: Bool { self == .calm || self == .curious }
+
+    /// The pointer is this close to the middle when Sooty gets curious, and this far when that ends.
     static let near: CGFloat = 62, far: CGFloat = 76
 
-    /// Pressed beats thinking, thinking beats a pointer passing by.
-    static func resolve(pressed: Bool, thinking: Bool, distance: CGFloat, was: SootyMood) -> SootyMood {
+    /// Pressed beats thinking, thinking beats a pointer passing by. `parked` is how far the pointer is while the
+    /// button rests beside it: both limits stay inside that, so it rests calm even at the closest distance.
+    static func resolve(pressed: Bool, thinking: Bool, distance: CGFloat, was: SootyMood, parked: CGFloat = .infinity) -> SootyMood {
         if pressed { return .surprised }
         if thinking { return .thinking }
-        return distance < (was == .curious ? far : near) ? .curious : .calm
+        return distance < (was == .curious ? min(far, parked - 6) : min(near, parked - 20)) ? .curious : .calm
     }
 
     var face: SootyFace {
@@ -61,6 +66,9 @@ enum SootyMood: String, CaseIterable {
         case .curious: return SootyFace(eye: 49, gap: 46.8, mouthW: 10.6, mouthH: 11, tilt: 4)
         case .thinking: return SootyFace(eyeX: 13.4, eyeY: 21.5, mouthW: 37.2, mouthH: 11.2, tilt: -9, follow: 0.3, dots: 1)
         case .surprised: return SootyFace(eye: 51.3, gap: 49.1, eyeY: 6, mouthW: 24.5, mouthH: 29.6, mouthY: -43.1, strokes: 1)
+        case .pleased: return SootyFace(eyeY: 2, follow: 0.4, eyes: .smile)
+        case .clench: return SootyFace(eyeY: 2, follow: 0, eyes: .clench, sag: 0.05)
+        case .peek: return SootyFace(gap: 45, eyeY: -3.5, tilt: -4, eyes: .slit, sag: 0.04)
         }
     }
 }
@@ -81,12 +89,59 @@ struct SootyFace: Equatable {
     var follow: CGFloat = 1
     var dots: CGFloat = 0
     var strokes: CGFloat = 0
+    var eyes = SootyEyes.open
+    /// How far the body sinks.
+    var sag: CGFloat = 0
+    /// 1 with both eyes closed, on the way from one kind of eye to another.
+    var shut: CGFloat = 0
 
     func mixed(with b: SootyFace, _ t: CGFloat) -> SootyFace {
         func mix(_ k: KeyPath<SootyFace, CGFloat>) -> CGFloat { self[keyPath: k] + (b[keyPath: k] - self[keyPath: k]) * t }
         return SootyFace(eye: mix(\.eye), gap: mix(\.gap), eyeX: mix(\.eyeX), eyeY: mix(\.eyeY), mouthW: mix(\.mouthW),
                          mouthH: mix(\.mouthH), mouthY: mix(\.mouthY), tilt: mix(\.tilt), follow: mix(\.follow),
-                         dots: mix(\.dots), strokes: mix(\.strokes))
+                         dots: mix(\.dots), strokes: mix(\.strokes), eyes: t < 0.5 ? eyes : b.eyes, sag: mix(\.sag),
+                         shut: eyes == b.eyes ? mix(\.shut) : max(mix(\.shut), 1 - abs(2 * t - 1)))
+    }
+}
+
+/// What an eye is drawn as. All but the open one are drawn here as the left eye, in Aora Bot's units with y up, around
+/// the middle of what they take up.
+enum SootyEyes {
+    case open, smile, slit, clench
+
+    private static let line: CGFloat = 10.5
+
+    /// How much room it takes, line included. An open eye is as big as the face says.
+    func size(_ eye: CGFloat) -> CGSize {
+        switch self {
+        case .open: return CGSize(width: eye, height: eye)
+        case .smile: return CGSize(width: 44.5, height: 28.5)
+        case .slit: return CGSize(width: 40, height: 15.9)
+        case .clench: return CGSize(width: 38.5, height: 40.5)
+        }
+    }
+
+    /// How round its corners are. The open one is a pill.
+    var corner: CGFloat? { self == .open ? nil : self == .slit ? 0 : Self.line / 2 }
+
+    /// As it shows at `at`, in points. Lines keep their weight however far the eye has turned away or closed.
+    func drawn(_ at: GrokBotEyePose, right: Bool) -> CGPath? {
+        guard self != .open, at.width > 0, at.height > 0 else { return nil }
+        let size = size(0), u = Sooty.unit, sx = at.width / size.width * (right ? -1 : 1), sy = at.height / size.height
+        let p = CGMutablePath(), t = CGAffineTransform(translationX: at.mid.x, y: at.mid.y).scaledBy(x: sx, y: sy)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        switch self {
+        case .open: return nil
+        case .smile: p.move(to: point(-17, -9), transform: t); p.addQuadCurve(to: point(17, -9), control: point(0, 27), transform: t)
+        case .slit:
+            p.move(to: point(-20, 4.55), transform: t)
+            p.addQuadCurve(to: point(20, 4.55), control: point(0, 11.35), transform: t)
+            p.addQuadCurve(to: point(-20, 4.55), control: point(0, -20.45), transform: t)
+            p.closeSubpath()
+            return p
+        case .clench: p.addLines(between: [point(-14, 15), point(14, 0), point(-14, -15)], transform: t)
+        }
+        return p.copy(strokingWithWidth: Self.line * u, lineCap: .round, lineJoin: .round, miterLimit: 1)
     }
 }
 
