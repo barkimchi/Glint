@@ -206,6 +206,24 @@ enum OCR {
         var box: CGRect
     }
 
+    /// Has macOS get its reader ready, so the first screenshot after an update doesn't wait for it. It reads made-up
+    /// pictures of a few shapes and keeps nothing.
+    static func warm() async {
+        for (w, h) in [(460, 120), (180, 700), (1200, 1000)] {
+            guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            c.setFillColor(.white)
+            c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+            for y in stride(from: h - 30, to: 5, by: -26) {
+                ("Meet at ten on Thursday, then call the office about the plan for next week and the week after that" as NSString)
+                    .draw(at: NSPoint(x: 8 + y % 3 * 6, y: y), withAttributes: [.font: NSFont.systemFont(ofSize: CGFloat(12 + y % 4))])
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            if let img = c.makeImage() { _ = await read(img) }
+        }
+    }
+
     /// On-device text recognition (Vision). QR/barcode payloads come first if present.
     static func recognize(_ img: CGImage) async -> String { await read(img).text }
 

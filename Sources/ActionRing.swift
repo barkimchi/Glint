@@ -190,7 +190,7 @@ enum RingLayout {
     @MainActor static var items: [RingItem] {
         get {
             if let scratch { return scratch }
-            guard let raw = UserDefaults.standard.stringArray(forKey: "ring.order") else { return HotkeyAction.allCases.map { .action($0) } }
+            guard let raw = UserDefaults.standard.stringArray(forKey: "ring.order") else { return HotkeyAction.atFirst.map { .action($0) } }
             var seen = Set<RingItem>()
             return raw.compactMap(RingItem.init(key:)).filter { seen.insert($0).inserted }
         }

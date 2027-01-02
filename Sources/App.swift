@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
         if let i = args.firstIndex(of: "--sooty-selftest") { SootySelfTest.run(pictures: i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil); return }
         if args.contains("--assistant-selftest") { AssistantSelfTest.run(); return }
+        if args.contains("--menu-selftest") { MenuSelfTest.run(.shared); return }
+        if let i = args.firstIndex(of: "--settings-selftest") { SettingsSelfTest.run(pictures: i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil); return }
+        if args.contains("--awake-selftest") { AwakeSelfTest.run(); return }
         if args.contains("--skydive-trigger-test") { SkydiveTest.run(); return }
         AppController.shared.start()
         if args.contains("--settings") { SettingsWindow.show() }
@@ -93,6 +96,8 @@ final class AppController: NSObject, NSMenuDelegate {
         registerHotkeys()
         EdgeWidget.restore()
         GrokBotButton.restore()
+        NotificationCenter.default.addObserver(forName: Awake.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.showAwake() } }
+        if GrokBotSettings.offersText { Task { try? await Task.sleep(for: .seconds(4)); await OCR.warm() } }
         MiddleClick.start()
         TrackpadControls.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") }) { RingLayout.addNewActionsOnce() } // tests never touch the saved popup
@@ -141,6 +146,7 @@ final class AppController: NSObject, NSMenuDelegate {
         case .claude: goToClaude()
         case .keepOnTop: keepWindowOnTop()
         case .emoji: EmojiPicker.open()
+        case .awake: Awake.toggle()
         }
     }
 
@@ -154,15 +160,19 @@ final class AppController: NSObject, NSMenuDelegate {
         }
         menu.addItem(item("Capture Area", .area, #selector(captureArea)))
         menu.addItem(item("Capture Window", .window, #selector(captureWindow)))
-        menu.addItem(item("Capture Fullscreen", .fullscreen, #selector(captureFullscreen)))
-        menu.addItem(item("Scrolling Capture", .scroll, #selector(captureScrolling)))
-        menu.addItem(item("Capture Full Page", .page, #selector(capturePage)))
-        menu.addItem(item("Grab Text (OCR)", .ocr, #selector(grabText)))
+        menu.addItem(item("Grab Text", .ocr, #selector(grabText)))
         if recorder == nil { menu.addItem(item("Record Screen", .record, #selector(toggleRecording))) }
+        let more = NSMenuItem(title: "More Captures", action: nil, keyEquivalent: ""), others = NSMenu()
+        others.addItem(item("Fullscreen", .fullscreen, #selector(captureFullscreen)))
+        others.addItem(item("Scrolling", .scroll, #selector(captureScrolling)))
+        others.addItem(item("Full Page", .page, #selector(capturePage)))
+        others.addItem(.separator())
+        others.addItem(item("Open Save Folder", nil, #selector(openSaved)))
+        more.submenu = others
+        menu.addItem(more)
         menu.addItem(.separator())
         menu.addItem(item("Capture History…", nil, #selector(openHistory)))
-        menu.addItem(item("Open Save Folder", nil, #selector(openSaved)))
-        menu.addItem(item("Unlock Pinned Screenshots", nil, #selector(unlockPins)))
+        if Pins.hasLocked { menu.addItem(item("Unlock Pinned Screenshots", nil, #selector(unlockPins))) }
         menu.addItem(item("Keep Window on Top…", .keepOnTop, #selector(keepWindowOnTop)))
         if !TopPins.all.isEmpty {
             let top = NSMenuItem(title: "Windows on Top", action: nil, keyEquivalent: "")
@@ -179,35 +189,31 @@ final class AppController: NSObject, NSMenuDelegate {
             top.submenu = sub
             menu.addItem(top)
         }
+        if Awake.isOn {
+            let on = item("Screen Stays On Until \(Awake.time)", .awake, #selector(toggleAwake))
+            on.state = .on
+            menu.addItem(on)
+        } else {
+            let top = NSMenuItem(title: "Keep Screen On", action: nil, keyEquivalent: ""), sub = NSMenu()
+            for s in Awake.choices {
+                let it = item("For " + Awake.length(s), s == Awake.usual ? .awake : nil, #selector(keepAwake(_:)))
+                it.representedObject = s
+                sub.addItem(it)
+            }
+            top.submenu = sub
+            menu.addItem(top)
+        }
         menu.addItem(.separator())
         let settings = item("Settings…", nil, #selector(openSettings))
         settings.keyEquivalent = ","
         settings.keyEquivalentModifierMask = .command
         menu.addItem(settings)
-        let edge = item("Edge Widget", nil, #selector(toggleEdgeWidget))
-        edge.state = EdgeWidget.isVisible ? .on : .off
-        menu.addItem(edge)
-        let grok = item("Sooty Button", nil, #selector(toggleGrokBotButton))
-        grok.state = GrokBotSettings.enabled ? .on : .off
-        menu.addItem(grok)
-        let ring = item("Middle-Click Action Ring", nil, #selector(toggleRing))
-        ring.state = MiddleClick.enabled ? .on : .off
-        menu.addItem(ring)
-        let login = item("Launch at Login", nil, #selector(toggleLogin))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
         if !CGPreflightScreenCaptureAccess() {
             menu.addItem(item("Grant Screen Recording Access…", nil, #selector(askPermission)))
         }
         if !Access.trusted {
             menu.addItem(item("Fix Accessibility Access…", nil, #selector(fixAccess)))
         }
-        menu.addItem(item("Welcome Tour…", nil, #selector(openTour)))
-        menu.addItem(item("What's New…", nil, #selector(openWhatsNew)))
-        let updates = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
-        updates.target = updaterController
-        menu.addItem(updates)
-        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Glint", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
@@ -225,7 +231,21 @@ final class AppController: NSObject, NSMenuDelegate {
     private func setIdleIcon() {
         statusItem.button?.title = ""
         statusItem.button?.image = EdgeGlyph.menuBarImage()
+        showAwake()
     }
+
+    /// A cup beside Glint's icon while the screen is kept on, so it isn't forgotten.
+    private func showAwake() {
+        guard recorder == nil, let b = statusItem?.button else { return }
+        guard Awake.isOn, let cup = NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "The screen stays on until \(Awake.time)") else { b.title = ""; b.toolTip = nil; return }
+        let a = NSTextAttachment()
+        a.image = cup
+        b.imagePosition = .imageLeading
+        b.attributedTitle = NSAttributedString(attachment: a)
+        b.toolTip = "The screen stays on until \(Awake.time)"
+    }
+    @objc func toggleAwake() { Awake.toggle() }
+    @objc func keepAwake(_ m: NSMenuItem) { if let s = m.representedObject as? TimeInterval { Awake.usual = s; Awake.start(s) } }
 
     // MARK: Actions
 
@@ -245,26 +265,15 @@ final class AppController: NSObject, NSMenuDelegate {
         NSWorkspace.shared.openApplication(at: url, configuration: cfg)
     }
     @objc func capturePage() { if ScrollSession.active == nil { select(.page) } }
-    @objc func toggleRing() { MiddleClick.enabled.toggle() }
     @objc func fixAccess() { Access.explain() }
-    @objc func toggleEdgeWidget() { EdgeWidget.enabled = !EdgeWidget.isVisible }
-    @objc func toggleGrokBotButton() { GrokBotSettings.enabled.toggle() }
     @objc func captureScrolling() { if ScrollSession.active == nil { select(.scroll) } }
     @objc func toggleRecording() { recorder != nil ? stopRecording() : select(.record) }
     @objc func openHistory() { HistoryWindow.show() }
     @objc func openSettings() { SettingsWindow.show() }
-    @objc func openTour() { Onboarding.showTour() }
-    @objc func openWhatsNew() { Onboarding.showWhatsNew() }
     @objc func openSaved() { NSWorkspace.shared.open(Store.savedDir) }
     @objc func unlockPins() { Pins.unlockAll() }
+    func checkForUpdates() { updaterController.checkForUpdates(nil) }
     @objc func askPermission() { _ = Permissions.ensure() }
-    @objc func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch { Toast.show("Launch at login failed: \(error.localizedDescription)") }
-    }
-
     @objc func captureFullscreen() {
         guard Permissions.ensure() else { return }
         Task {

@@ -749,102 +749,43 @@ enum GrokBotButton {
 
         let available = available ?? availableAssistants
         let clickStarts = Assistant.effective(saved: GrokBotSettings.assistant, available: available)
-        // The click already covers the default, so the menu lists the others. With only one there is
-        // nothing to choose, and it stays here on its own.
-        for assistant in available where available.count == 1 || assistant != clickStarts {
-            let it = NSMenuItem(title: assistant.title, action: #selector(GrokBotContextMenu.startAssistant(_:)), keyEquivalent: "")
+        func add(_ title: String, _ action: Selector, to menu: NSMenu) -> NSMenuItem {
+            let it = NSMenuItem(title: title, action: action, keyEquivalent: "")
             it.target = actions
+            menu.addItem(it)
+            return it
+        }
+        // The click already covers the default, so only the others are listed, together. With one
+        // assistant there is nothing to group, and it stays here on its own.
+        let others = available.count > 1 ? NSMenu() : menu
+        for assistant in available where available.count == 1 || assistant != clickStarts {
+            let it = add(assistant.title, #selector(GrokBotContextMenu.startAssistant(_:)), to: others)
             it.representedObject = assistant.rawValue
             if assistant == .grokBot { applyMenuShortcut(it, GrokBotSettings.shortcut) }
+        }
+        if available.contains(.grokBot) { _ = add("Open Grok Bot", #selector(GrokBotContextMenu.openGrokBot), to: others) }
+        if others !== menu {
+            let it = NSMenuItem(title: "Other Assistants", action: nil, keyEquivalent: "")
+            it.submenu = others
             menu.addItem(it)
         }
         if !available.isEmpty { menu.addItem(.separator()) }
 
-        if available.count > 1 {
-            let click = NSMenuItem(title: "Click Starts", action: nil, keyEquivalent: "")
-            let clickMenu = NSMenu()
-            for assistant in available {
-                let it = NSMenuItem(title: assistant.title, action: #selector(GrokBotContextMenu.setAssistant(_:)), keyEquivalent: "")
-                it.target = actions
-                it.representedObject = assistant.rawValue
-                it.state = assistant == clickStarts ? .on : .off
-                clickMenu.addItem(it)
-            }
-            click.submenu = clickMenu
-            menu.addItem(click)
-        }
-
-        let movement = NSMenuItem(title: "Movement", action: nil, keyEquivalent: "")
-        let movementMenu = NSMenu()
+        // Color, distance, delay and what a click starts are set once, so they're in Settings.
+        let movement = NSMenuItem(title: "Movement", action: nil, keyEquivalent: ""), modes = NSMenu()
         for mode in GrokBotMovement.allCases {
-            let it = NSMenuItem(title: mode.title, action: #selector(GrokBotContextMenu.setMovement(_:)), keyEquivalent: "")
-            it.target = actions
+            let it = add(mode.title, #selector(GrokBotContextMenu.setMovement(_:)), to: modes)
             it.representedObject = mode.rawValue
             it.state = GrokBotSettings.movement == mode ? .on : .off
-            movementMenu.addItem(it)
         }
-        movement.submenu = movementMenu
+        movement.submenu = modes
         menu.addItem(movement)
-
-        let color = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
-        let colorMenu = NSMenu()
-        for choice in SootyColor.allCases {
-            let it = NSMenuItem(title: choice.title, action: #selector(GrokBotContextMenu.setColor(_:)), keyEquivalent: "")
-            it.target = actions
-            it.representedObject = choice.rawValue
-            it.image = still(choice, size: 18)
-            it.state = GrokBotSettings.color == choice ? .on : .off
-            colorMenu.addItem(it)
-        }
-        color.submenu = colorMenu
-
-        let distance = NSMenuItem(title: "Distance", action: nil, keyEquivalent: "")
-        let distanceMenu = NSMenu()
-        for choice in GrokBotDistance.allCases {
-            let it = NSMenuItem(title: choice.title, action: #selector(GrokBotContextMenu.setDistance(_:)), keyEquivalent: "")
-            it.target = actions
-            it.representedObject = choice.rawValue
-            it.state = GrokBotSettings.distance == choice ? .on : .off
-            distanceMenu.addItem(it)
-        }
-        distance.submenu = distanceMenu
-        if GrokBotSettings.movement != .stagnant { menu.addItem(distance) } // stagnant stays where it is put
-
-        let delay = NSMenuItem(title: "Follow Delay", action: nil, keyEquivalent: "")
-        let delayMenu = NSMenu()
-        for (value, label) in GrokBotSettings.delayChoices {
-            let it = NSMenuItem(title: label, action: #selector(GrokBotContextMenu.setDelay(_:)), keyEquivalent: "")
-            it.target = actions
-            it.representedObject = value
-            it.state = GrokBotSettings.delay == value ? .on : .off
-            delayMenu.addItem(it)
-        }
-        delay.submenu = delayMenu
-        menu.addItem(delay)
-        menu.addItem(color)
-
         menu.addItem(.separator())
 
-        if available.contains(.grokBot) {
-            let open = NSMenuItem(title: "Open Grok Bot", action: #selector(GrokBotContextMenu.openGrokBot), keyEquivalent: "")
-            open.target = actions
-            menu.addItem(open)
-        }
-
-        let settings = NSMenuItem(title: "Settings...", action: #selector(GrokBotContextMenu.openSettings), keyEquivalent: ",")
+        let settings = add("Settings…", #selector(GrokBotContextMenu.openSettings), to: menu)
+        settings.keyEquivalent = ","
         settings.keyEquivalentModifierMask = .command
-        settings.target = actions
-        menu.addItem(settings)
-
-        let hide = NSMenuItem(title: "Hide from Desktop", action: #selector(GrokBotContextMenu.hideFromDesktop), keyEquivalent: "")
-        hide.target = actions
-        menu.addItem(hide)
-
-        menu.addItem(.separator())
-
-        let quit = NSMenuItem(title: "Quit Glint", action: #selector(GrokBotContextMenu.quit), keyEquivalent: "")
-        quit.target = actions
-        menu.addItem(quit)
+        _ = add("Hide from Desktop", #selector(GrokBotContextMenu.hideFromDesktop), to: menu)
         return menu
     }
 
@@ -1177,7 +1118,7 @@ enum GrokBotButton {
         let ticket = offer.shot(at: uptime)
         Task {
             let read = await OCR.read(img)
-            offer.read(ticket, text: SootyOffer.mostlyWords(read.lines) ? read.text : nil)
+            offer.read(ticket, text: SootyOffer.mostlyWords(read.lines) ? read.text : nil, at: uptime)
         }
     }
 
@@ -1903,33 +1844,10 @@ final class GrokBotContextMenu: NSObject, NSMenuDelegate {
         GrokBotButton.trigger(assistant)
     }
 
-    @objc func setAssistant(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let assistant = Assistant(rawValue: raw) else { return }
-        GrokBotSettings.assistant = assistant
-    }
-
     @objc func setMovement(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let mode = GrokBotMovement(rawValue: raw) else { return }
         GrokBotSettings.movement = mode
-    }
-
-    @objc func setColor(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let color = SootyColor(rawValue: raw) else { return }
-        GrokBotSettings.color = color
-    }
-
-    @objc func setDistance(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let distance = GrokBotDistance(rawValue: raw) else { return }
-        GrokBotSettings.distance = distance
-    }
-
-    @objc func setDelay(_ sender: NSMenuItem) {
-        if let value = sender.representedObject as? Double {
-            GrokBotSettings.delay = value
-        } else if let value = sender.representedObject as? NSNumber {
-            GrokBotSettings.delay = value.doubleValue
-        }
     }
 
     @objc func openGrokBot() {
@@ -1944,9 +1862,7 @@ final class GrokBotContextMenu: NSObject, NSMenuDelegate {
 
     @objc func openSettings() { SettingsWindow.show() }
 
-    @objc func hideFromDesktop() { GrokBotSettings.enabled = false }
-
-    @objc func quit() { NSApp.terminate(nil) }
+    @objc func hideFromDesktop() { GrokBotSettings.enabled = false; Toast.show("Sooty is hidden. Settings brings it back.") }
 }
 
 private final class GrokBotPanel: NSPanel {
@@ -2645,86 +2561,46 @@ enum GrokBotSelfTest {
         log("blink open=\(blinkOpen == 0) closed=\(blinkClosed == 1) reopen=\(blinkReopen == 0) interval=\(blinkMin >= 3.5 && blinkMax <= 6.5 && blinkMid > blinkMin && blinkMid < blinkMax) idle=\(blinkIdle) hidden=\(blinkHidden) paused=\(blinkPaused) double=\(GrokBotFollow.shouldDoubleBlink(unit: 0.1) && !GrokBotFollow.shouldDoubleBlink(unit: 0.5)) duration=\(GrokBotFollow.idleBlinkDuration == 0.14)")
 
         GrokBotSettings.d.set(GrokBotMovement.halfway.rawValue, forKey: "grok.movement")
-        GrokBotSettings.d.set(1.0, forKey: "grok.delay")
-        GrokBotSettings.d.set(GrokBotDistance.far.rawValue, forKey: "grok.distance")
-        let menu = GrokBotButton.makeContextMenu(available: [.grokBot])
-        let items = menu.items
-        func title(_ i: Int) -> String { items.indices.contains(i) ? items[i].title : "<missing>" }
-        func isSep(_ i: Int) -> Bool { items.indices.contains(i) && items[i].isSeparatorItem }
-        let slotsOK = items.count == 12
-            && title(0) == "Point and Chat"
-            && isSep(1)
-            && title(2) == "Movement" && items[2].submenu != nil
-            && title(3) == "Distance" && items[3].submenu != nil
-            && title(4) == "Follow Delay" && items[4].submenu != nil
-            && title(5) == "Color" && items[5].submenu != nil
-            && isSep(6)
-            && title(7) == "Open Grok Bot"
-            && title(8) == "Settings..."
-            && title(9) == "Hide from Desktop"
-            && isSep(10)
-            && title(11) == "Quit Glint"
-        let movementItems = items.indices.contains(2) ? (items[2].submenu?.items ?? []) : []
-        let movementTitles = movementItems.map(\.title)
-        let movementOn = movementItems.filter { $0.state == .on }.map(\.title)
-        let movementOK = movementTitles == ["Following", "Halfway", "Stagnant"] && movementOn == ["Halfway"]
-        let distanceItems = items.indices.contains(3) ? (items[3].submenu?.items ?? []) : []
-        let distanceTitles = distanceItems.map(\.title)
-        let distanceOn = distanceItems.filter { $0.state == .on }.map(\.title)
-        let distanceOK = distanceTitles == ["Close", "Normal", "Far", "Farthest"] && distanceOn == ["Far"]
-        let delayItems = items.indices.contains(4) ? (items[4].submenu?.items ?? []) : []
-        let delayTitles = delayItems.map(\.title)
-        let delayOn = delayItems.filter { $0.state == .on }.map(\.title)
-        let delayOK = delayTitles == GrokBotSettings.delayChoices.map(\.1) && delayOn == ["1.0 s"]
-        let colorItems = items.indices.contains(5) ? (items[5].submenu?.items ?? []) : []
-        let colorOK = colorItems.map(\.title) == ["Cream", "Black", "Amber", "Sky"]
-            && colorItems.filter { $0.state == .on }.map(\.title) == [GrokBotSettings.defaultColor.title]
-            && colorItems.allSatisfy { $0.image != nil }
-        let live = GrokBotSettings.shortcut
-        let point = items.first
-        let badge = point.map { GrokBotButton.menuShortcutBadge($0) } ?? ""
-        let shortcutOK = point?.title == "Point and Chat" && badge == live.display
-        let settingsKeyOK = items.indices.contains(8)
-            && items[8].keyEquivalent == ","
-            && items[8].keyEquivalentModifierMask == .command
+        let items = GrokBotButton.makeContextMenu(available: [.grokBot]).items
+        let titles = items.map { $0.isSeparatorItem ? "-" : $0.title }
+        let slotsOK = titles == ["Point and Chat", "Open Grok Bot", "-", "Movement", "-", "Settings…", "Hide from Desktop"]
+        let modes = items.first { $0.title == "Movement" }?.submenu?.items ?? []
+        let movementOK = modes.map(\.title) == ["Following", "Halfway", "Stagnant"] && modes.filter { $0.state == .on }.map(\.title) == ["Halfway"]
         // Picking one from the menu is what saves it.
-        if let close = distanceItems.first { GrokBotContextMenu.shared.setDistance(close) }
-        let distancePickOK = GrokBotSettings.distance == .close
-        GrokBotSettings.d.removeObject(forKey: "grok.distance")
-        let menuOK = slotsOK && movementOK && distanceOK && distancePickOK && delayOK && colorOK && shortcutOK && settingsKeyOK
-        log("menu slots=\(items.count) titles=\(items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: "|")) slotsOK=\(slotsOK)")
-        log("menu movement=\(movementTitles.joined(separator: ",")) on=\(movementOn.joined(separator: ",")) ok=\(movementOK)")
-        log("menu distance=\(distanceTitles.joined(separator: ",")) on=\(distanceOn.joined(separator: ",")) ok=\(distanceOK) pick ok=\(distancePickOK)")
-        log("menu delay=\(delayTitles.joined(separator: ",")) on=\(delayOn.joined(separator: ",")) ok=\(delayOK)")
-        log("menu color=\(colorItems.map(\.title).joined(separator: ",")) ok=\(colorOK)")
-        log("menu shortcut live=\(live.display) badge=\(badge) ok=\(shortcutOK) settingsComma=\(settingsKeyOK)")
-        log("menu structure ok=\(menuOK)")
+        if let last = modes.last { GrokBotContextMenu.shared.setMovement(last) }
+        let pickOK = GrokBotSettings.movement == .stagnant
+        let live = GrokBotSettings.shortcut
+        let shortcutOK = items.first.map { GrokBotButton.menuShortcutBadge($0) } == live.display
+        let comma = items.first { $0.title == "Settings…" }
+        let settingsKeyOK = comma?.keyEquivalent == "," && comma?.keyEquivalentModifierMask == .command
+        let aimed = items.allSatisfy { $0.isSeparatorItem || $0.submenu != nil || $0.action != nil && $0.target != nil }
+        log("menu titles=\(titles.joined(separator: "|")) ok=\(slotsOK)")
+        log("menu movement ok=\(movementOK) pick ok=\(pickOK)")
+        log("menu shortcut ok=\(shortcutOK) settings comma ok=\(settingsKeyOK) all do something ok=\(aimed)")
 
-        // Who sits at the top, who is checked under Click Starts, and what is left out, for every mix of
-        // installed assistants. nil means there is nothing to choose between, so no Click Starts.
-        let g = "Point and Chat", y = "Skydive"
-        let mixes: [(name: String, available: [Assistant], saved: Assistant, top: [String], choices: [String]?, on: String)] = [
-            ("grok", [.grokBot], .grokBot, [g], nil, ""),
-            ("skydive", [.skydive], .grokBot, [y], nil, ""),
-            ("none", [], .grokBot, [], nil, ""),
-            ("grok+skydive", [.grokBot, .skydive], .grokBot, [y], [g, y], g),
-            ("grok+skydive, skydive first", [.grokBot, .skydive], .skydive, [g], [g, y], y),
+        // What's listed for every mix of installed assistants, and what waits under Other Assistants.
+        // nil means there is only one, so it's not grouped.
+        let g = "Point and Chat", y = "Skydive", o = "Open Grok Bot"
+        let mixes: [(name: String, available: [Assistant], saved: Assistant, top: [String], others: [String]?)] = [
+            ("grok", [.grokBot], .grokBot, [g, o], nil),
+            ("skydive", [.skydive], .grokBot, [y], nil),
+            ("none", [], .grokBot, [], nil),
+            ("grok+skydive", [.grokBot, .skydive], .grokBot, [], [y, o]),
+            ("grok+skydive, skydive first", [.grokBot, .skydive], .skydive, [], [g, o]),
         ]
         for mix in mixes {
             GrokBotSettings.d.set(mix.saved.rawValue, forKey: "grok.assistant")
             let items = GrokBotButton.makeContextMenu(available: mix.available).items
             let titles = items.map { $0.isSeparatorItem ? "-" : $0.title }
-            let want = mix.top + (mix.top.isEmpty ? [] : ["-"]) + (mix.choices == nil ? [] : ["Click Starts"])
-                + ["Movement", "Distance", "Follow Delay", "Color", "-"] + (mix.available.contains(.grokBot) ? ["Open Grok Bot"] : [])
-                + ["Settings...", "Hide from Desktop", "-", "Quit Glint"]
-            let choices = items.first { $0.title == "Click Starts" }?.submenu?.items
-            let on = choices?.filter { $0.state == .on }.map(\.title) ?? []
+            let want = mix.top + (mix.others == nil ? [] : ["Other Assistants"]) + (mix.available.isEmpty ? [] : ["-"])
+                + ["Movement", "-", "Settings…", "Hide from Desktop"]
+            let others = items.first { $0.title == "Other Assistants" }?.submenu?.items
             // Only Point and Chat has a shortcut to show, and it shows it wherever it is listed.
-            let badges = items.prefix(mix.top.count).allSatisfy {
+            let badges = (items + (others ?? [])).filter { $0.title != "Settings…" }.allSatisfy {
                 $0.title == g ? GrokBotButton.menuShortcutBadge($0) == live.display : $0.keyEquivalent.isEmpty
             }
-            let ok = titles == want && choices?.map(\.title) == mix.choices && on == (mix.on.isEmpty ? [] : [mix.on]) && badges
-            log("menu mix \(mix.name) ok=\(ok) titles=\(titles.joined(separator: "|")) on=\(on.joined(separator: ",")) badges=\(badges)")
+            let ok = titles == want && others?.map(\.title) == mix.others && badges
+            log("menu mix \(mix.name) ok=\(ok) titles=\(titles.joined(separator: "|")) others=\(others?.map(\.title).joined(separator: ",") ?? "")")
         }
         GrokBotSettings.d.removeObject(forKey: "grok.assistant")
 
@@ -2950,7 +2826,7 @@ enum GrokBotSelfTest {
         GrokBotButton.test?.available = [.grokBot, .skydive]
         GrokBotButton.test?.started = []
         let tipBefore = GrokBotButton.tip ?? ""
-        pick(menuItem("Skydive", in: menuItem("Click Starts")?.submenu?.items))
+        GrokBotSettings.assistant = .skydive // as Settings does
         let tipAfter = GrokBotButton.tip ?? ""
         log("on screen click starts pick ok=\(GrokBotSettings.assistant == .skydive && started().isEmpty) tip ok=\(tipBefore.hasPrefix("Point and Chat  ") && tipAfter == "Skydive")")
         GrokBotButton.trigger()
@@ -2960,7 +2836,7 @@ enum GrokBotSelfTest {
         log("on screen double-click starts once ok=\(started() == [.skydive]) started=\(started().map(\.rawValue))")
         await wait(1.4)
         GrokBotButton.test?.started = []
-        pick(menuItem("Point and Chat"))
+        pick(menuItem("Point and Chat", in: menuItem("Other Assistants")?.submenu?.items))
         await wait(0.2)
         log("on screen menu starts the other ok=\(started() == [.grokBot] && GrokBotSettings.assistant == .skydive) started=\(started().map(\.rawValue))")
         await wait(1.4)
