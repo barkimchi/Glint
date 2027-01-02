@@ -80,17 +80,25 @@ Arrows, boxes, highlights, numbered steps, text, pixelate and crop. Every mark s
 
 <br>
 
-## 😊 New in 0.3.0: Sooty notices more
+## ☕ New in 0.3.1: Keep Screen On, and room to breathe
+
+Going away while something runs? Press ⌥⇧W, or pick a time under **Keep Screen On** in the menu bar. The screen stays on until then, and a small cup shows beside Glint's icon. Glint only asks macOS not to sleep; it never presses a key or moves the pointer for you.
+
+The menus are **shorter**, and Settings is now **a few short pages**. What you set once, such as the edge widget or Sooty's color, lives there.
+
+<br>
+
+## 😊 Sooty notices more
 
 <p align="center"><img src="docs/sooty.png" alt="Sooty four times: smiling, squinting, leaning to one side, and wearing square black headphones" width="640"></p>
 
-Sooty, the small character by your pointer, is on by default when Grok Bot is installed. Otherwise turn it on in the menu bar or Settings > Sooty. It **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
+Sooty, the small character by your pointer, is on by default when Grok Bot is installed. Otherwise turn it on in Settings > Look. It **smiles** when you come close, **squints** after a screenshot, **leans away** from a window you drag past, and wears **headphones** on a call. Come back after a few minutes and it's glad to see you. When you stop somewhere new it floats over to you, and clicks pass through it until it's there.
 
 It also **gets out of your way**. It fades while you type and lets clicks through, and leaves when an app or a slide show fills the screen. Move the pointer and it's back. With Accessibility on, it moves off the line you're typing on too.
 
 Take a screenshot that's mostly words and Sooty offers to **copy its text**. Ignore two offers and it stops until tomorrow.
 
-**Drag it** and it stays where you put it. **Right-click it** to have it follow you again, or to choose how close it stays to your pointer. If you have both Grok Bot and Skydive (in the ChatGPT app), you can also pick what a click starts.
+**Drag it** and it stays where you put it. **Right-click it** to have it follow you again. Settings has how close it stays to your pointer and, if you have both Grok Bot and Skydive (in the ChatGPT app), what a click starts.
 
 <br>
 
@@ -129,13 +137,13 @@ Take a screenshot that's mostly words and Sooty offers to **copy its text**. Ign
 
 **Quick access** · every shot waits in the corner: drag it anywhere, or hover for Copy, Annotate and Pin.<br>
 **Keep on top** · press ⌥⇧0 and click any window to lock it above everything, even other apps.<br>
-**Glass look** · switch Glint's popup, edge widget and screenshot pile to frosted glass in Settings > Appearance.<br>
+**Glass look** · switch Glint's popup, edge widget and screenshot pile to frosted glass in Settings > General.<br>
 **Emoji picker** · ⌥⇧1 (or the popup) opens the emoji picker at the text box you're typing in, in any app.<br>
 **Trackpad edges** · slide one finger down the left edge for volume, the right edge for brightness; hold a top corner to run an action.<br>
 **Pins** · float a screenshot above every window, fade it, or make it click-through.<br>
 **History** · 30 days of captures, one click from the menu bar.<br>
 **Welcome tour** · a quick guided start on first launch, and a What's New card after each update.<br>
-**Betas** · turn on Get beta builds in Settings and new features arrive through Check for Updates first.<br>
+**Betas** · turn on Get beta builds in Settings > General and new features arrive through Check for Updates first.<br>
 **Private** · no account, no cloud. Everything stays on your Mac.
 
 <br>
@@ -156,10 +164,11 @@ Take a screenshot that's mostly words and Sooty offers to **copy its text**. Ign
 | ⌥⇧9 | Go to Claude (or the app you pick) |
 | ⌥⇧0 | Keep a window on top |
 | ⌥⇧1 | Emoji picker, right where you're typing |
+| ⌥⇧W | Keep the screen on, or let it sleep again |
 
 Esc cancels any selection. Change any shortcut in Settings.
 
-<p align="center"><img src="docs/settings-window.png" alt="Glint Settings in collapsible sections, Keyboard Shortcuts open; each closed section shows its current setting" width="360"></p>
+<p align="center"><img src="docs/settings-window.png" alt="Glint Settings with a list of pages on the left and the Shortcuts page open" width="640"></p>
 </details>
 
 <details>
@@ -167,11 +176,11 @@ Esc cancels any selection. Change any shortcut in Settings.
 <br>
 
 - **Install**: unzip, drag `Glint.app` to Applications, open it. Releases are signed and notarized by Apple.
-- **Updates**: Glint checks on its own and verifies each update before installing. The menu has Check for Updates too.
+- **Updates**: Glint checks on its own and verifies each update before installing. Settings > General has Check for Updates too.
 - **Permissions**: Screen Recording for everything. Accessibility for full-page and scrolling capture, keystrokes, the middle-click and three-finger-click popup, and starting Grok Bot. Microphone only if you turn it on. Trackpad edges need nothing extra.
-- **Middle click**: while the popup is on, Glint takes the middle button system-wide. Turn it off from the menu bar.
-- **Three-finger click**: pressing the trackpad down with three fingers opens the popup too. Turn it off in Settings > Trackpad. It stays off while macOS's Three Finger Drag is on.
-- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in the menu bar or Settings > Sooty, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. To offer a screenshot's text, Glint reads your screenshots on your Mac while Sooty is on; the text is never saved or sent, and is forgotten when the note goes. Turn that off in Settings > Sooty. To fade while you type, it only sees when a key was last pressed, never which one. To move off your line, it asks the app in front where the text cursor is, never what you wrote. Skydive needs macOS 26 and a current ChatGPT app. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
+- **Middle click**: while the popup is on, Glint takes the middle button system-wide. Turn it off in Settings > Mouse and Trackpad.
+- **Three-finger click**: pressing the trackpad down with three fingers opens the popup too. Turn it off in Settings > Mouse and Trackpad. It stays off while macOS's Three Finger Drag is on.
+- **Sooty**: on by default only when Grok Bot is installed. Turn it on or off in Settings > Look, or hide it from its right-click menu. For the headphones Glint only sees that another app is using the microphone and playing sound, never what is said. To offer a screenshot's text, Glint reads your screenshots on your Mac while Sooty is on; the text is never saved or sent, and is forgotten when the note goes. Turn that off in Settings > Captures. To fade while you type, it only sees when a key was last pressed, never which one. To move off your line, it asks the app in front where the text cursor is, never what you wrote. Skydive needs macOS 26 and a current ChatGPT app. Grok Bot and ChatGPT are separate apps, and Glint isn't affiliated with them. The character is from [Aora Bot](https://github.com/sam70361/aora-bot) (MIT, see [notices](Sources/Resources/ThirdPartyNotices.txt)).
 - **Files**: screenshots save to Desktop/Glint Screenshots by default. History lives in `~/Library/Application Support/Glint/History`.
 </details>
 

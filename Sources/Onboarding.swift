@@ -160,34 +160,39 @@ struct WhatsNew {
 
     /// Notes per version. Add an entry when a release has something worth showing; versions without one stay quiet.
     static let notes: [String: WhatsNew] = [
+        "0.3.1": WhatsNew(headline: "Shorter menus, clearer Settings", features: [
+            Feature(title: "Settings in pages", body: "Short pages instead of one long list. The small question marks say more when you want it.", media: "sf:sidebar.left"),
+            Feature(title: "Shorter menus", body: "The menu bar keeps what you do every day. The edge widget, middle-click popup, Launch at Login, and showing or changing Sooty are now in Settings.", media: "sf:list.bullet"),
+            Feature(title: "Keep Screen On", body: "Going away while something runs? Press Option-Shift-W or use the menu bar. The screen stays on until the time you pick, and a cup shows beside Glint's icon.", media: "sf:cup.and.saucer.fill"),
+        ]),
         "0.3.0": WhatsNew(headline: "Sooty notices more", features: [
-            Feature(title: "Good company", body: "Sooty smiles when you come close, squints after a screenshot, leans away from dragged windows and wears headphones on calls. Not on yet? Settings > Sooty.", media: "sooty:call"),
+            Feature(title: "Good company", body: "Sooty smiles when you come close, squints after a screenshot, leans away from dragged windows and wears headphones on calls. Not on yet? Settings > Look.", media: "sooty:call"),
             Feature(title: "Out of your way", body: "It fades while you type and leaves when an app fills the screen. Move the pointer and it's back.", media: "sf:keyboard"),
-            Feature(title: "Copy its text", body: "Take a screenshot that's mostly words and Sooty offers to copy them. Read on your Mac only. Turn it off in Settings > Sooty.", media: "sf:doc.on.doc.fill"),
-            Feature(title: "Yours to place", body: "Drag it and it stays. Right-click for how close it follows, and what a click starts if you have both Grok Bot and Skydive.", media: "sf:hand.draw.fill"),
+            Feature(title: "Copy its text", body: "Take a screenshot that's mostly words and Sooty offers to copy them. Read on your Mac only. Turn it off in Settings > Captures.", media: "sf:doc.on.doc.fill"),
+            Feature(title: "Yours to place", body: "Drag it and it stays. Settings has how close it follows, and what a click starts if you have both Grok Bot and Skydive.", media: "sf:hand.draw.fill"),
         ]),
         "0.2.10": WhatsNew(headline: "The Grok Bot button has a face", features: [
             Feature(title: "A character by your pointer", body: "If you have Grok Bot, it floats near your pointer. Click it to open Point and Chat. It gets curious when you come close and thinks after a click.", media: "sooty:mood"),
-            Feature(title: "Pick a color", body: "Cream, black, amber or sky. Right-click it, or go to Settings > Grok Bot.", media: "sooty:colors"),
+            Feature(title: "Pick a color", body: "Cream, black, amber or sky. Pick one in Settings > Look.", media: "sooty:colors"),
             Feature(title: "Put it where you like", body: "Drag it anywhere. Right-click it to choose how it follows you, or to hide it.", media: "sf:hand.draw.fill"),
         ]),
         "0.2.9": WhatsNew(headline: "Grok Bot, one click away", features: [
             Feature(title: "Grok Bot button", body: "If you have Grok Bot, a small globe now floats near your pointer. Click it to open Point and Chat with the shortcut you already use.", media: "sf:pause.circle.fill"),
             Feature(title: "Put it where you like", body: "Drag it anywhere. Right-click it to choose whether it follows you, keeps to one half of the screen, or stays put.", media: "sf:hand.draw.fill"),
-            Feature(title: "Or hide it", body: "Right-click and pick Hide from Desktop. Bring it back from the menu bar or Settings > Grok Bot.", media: "sf:eye.slash.fill"),
+            Feature(title: "Or hide it", body: "Right-click and pick Hide from Desktop. Bring it back in Settings > Look.", media: "sf:eye.slash.fill"),
         ]),
         "0.2.8": WhatsNew(headline: "Three fingers open the popup", features: [
-            Feature(title: "Three-finger click", body: "Press the trackpad down with three fingers to open the popup, like a middle click on a mouse. Turn it off in Settings > Trackpad.", media: "sf:hand.tap.fill"),
+            Feature(title: "Three-finger click", body: "Press the trackpad down with three fingers to open the popup, like a middle click on a mouse. Turn it off in Settings > Mouse and Trackpad.", media: "sf:hand.tap.fill"),
             Feature(title: "Windows open on top", body: "Annotate, Settings and History now open in front of the app you're in, on the screen with your pointer.", media: "sf:macwindow.on.rectangle"),
         ]),
         "0.2.3": WhatsNew(headline: "Shots pile up, send them together", features: [
             Feature(title: "Screenshot pile", body: "Take a few shots in a row and they stack in the corner. Drag the pile into Claude or any app to send them all, or click it to pick one.", media: "sf:square.stack.3d.up.fill"),
             Feature(title: "Copy all", body: "Hover the pile and hit Copy all to paste every shot at once.", media: "sf:doc.on.doc.fill"),
-            Feature(title: "Stays until you're done", body: "Corner thumbnails now wait until you close them. Prefer them to fade? Settings > Corner Thumbnails.", media: "sf:clock.fill"),
+            Feature(title: "Stays until you're done", body: "Corner thumbnails now wait until you close them. Prefer them to fade? Settings > Captures.", media: "sf:clock.fill"),
         ]),
         "0.2.2": WhatsNew(headline: "Pin a window, swipe the edges", features: [
             Feature(title: "Keep a window on top", body: "Press Option-Shift-0 and click any window. It stays above everything until you unlock it from the menu bar.", media: "sf:pin.square.fill"),
-            Feature(title: "Trackpad edge controls", body: "Slide one finger along the left edge for volume, the right edge for brightness. Hold a top corner to run an action. Turn it on in Glint Settings.", media: "sf:hand.point.up.left.fill"),
+            Feature(title: "Trackpad edge controls", body: "Slide one finger along the left edge for volume, the right edge for brightness. Hold a top corner to run an action. Turn it on in Settings > Mouse and Trackpad.", media: "sf:hand.point.up.left.fill"),
         ]),
         "0.2.0": WhatsNew(headline: "Edit marks, then make it pretty", features: [
             Feature(title: "Marks stay editable", body: "Pick the pointer tool to move, resize, recolour or delete anything you drew.", media: "edit-marks.gif"),
@@ -565,7 +570,7 @@ private struct DoneStep: View {
                 tip("Saved automatically", Store.savedDir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                 tip("Mark it up", "Hover the thumbnail, then Annotate")
                 tip("Make it pretty", "Background adds padding and a gradient")
-                tip("See this again", "Menu bar, then Welcome Tour")
+                tip("See this again", "Settings > General, then Welcome Tour")
             }
             .padding(.top, 22)
         }
