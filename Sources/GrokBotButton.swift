@@ -1177,7 +1177,7 @@ enum GrokBotButton {
         let ticket = offer.shot(at: uptime)
         Task {
             let read = await OCR.read(img)
-            offer.read(ticket, text: SootyOffer.mostlyWords(read.lines) ? read.text : nil)
+            offer.read(ticket, text: SootyOffer.mostlyWords(read.lines) ? read.text : nil, at: uptime)
         }
     }
 

@@ -93,6 +93,7 @@ final class AppController: NSObject, NSMenuDelegate {
         registerHotkeys()
         EdgeWidget.restore()
         GrokBotButton.restore()
+        if GrokBotSettings.offersText { Task { try? await Task.sleep(for: .seconds(4)); await OCR.warm() } }
         MiddleClick.start()
         TrackpadControls.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") }) { RingLayout.addNewActionsOnce() } // tests never touch the saved popup

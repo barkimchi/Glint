@@ -33,32 +33,35 @@ struct SootyNote {
 
 /// The offer that follows a screenshot, while it waits for the reading and for Sooty.
 struct SootyOffer {
-    /// Nothing is offered later than this after the shot.
+    /// Nothing is offered later than this after the shot, or after the reading when that took longer.
     static let within: TimeInterval = 3
+    /// How long the reading may take. In a new version of Glint macOS first gets its reader ready, which can take most
+    /// of a minute.
+    static let patience: TimeInterval = 90
     /// A picture is mostly words with this many words, and its lines covering this share of it.
     static let words = 10, share: CGFloat = 0.1
 
     private var ticket = 0
-    private var waiting: (since: TimeInterval, text: String?)?
+    private var waiting: (since: TimeInterval, text: String?, read: TimeInterval)?
     var isWaiting: Bool { waiting != nil }
 
     /// A screenshot was taken, and the one before is forgotten. The reading is handed in with what this gives back.
     mutating func shot(at now: TimeInterval) -> Int {
         ticket += 1
-        waiting = (now, nil)
+        waiting = (now, nil, now)
         return ticket
     }
 
     /// The text to offer, or nil when there's nothing to offer for that picture.
-    mutating func read(_ ticket: Int, text: String?) {
+    mutating func read(_ ticket: Int, text: String?, at now: TimeInterval) {
         guard ticket == self.ticket, waiting != nil else { return }
-        if let text { waiting?.text = text } else { waiting = nil }
+        if let text { waiting?.text = text; waiting?.read = now } else { waiting = nil }
     }
 
     /// The text, once, when it has been read and Sooty is `ready` to say so.
     mutating func take(at now: TimeInterval, ready: Bool) -> String? {
         guard let w = waiting else { return nil }
-        if now - w.since > Self.within { waiting = nil; return nil }
+        if w.text == nil ? now - w.since > Self.patience : now - w.read > Self.within { waiting = nil; return nil }
         guard ready, let text = w.text else { return nil }
         waiting = nil
         return text
