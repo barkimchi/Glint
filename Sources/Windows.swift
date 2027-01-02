@@ -344,6 +344,9 @@ enum Pins {
         }
     }
 
+    /// Clicks go through a locked one, so the menu is the only way to unlock it.
+    static var hasLocked: Bool { all.contains(where: \.ignoresMouseEvents) }
+
     static func unlockAll() {
         all.forEach { $0.ignoresMouseEvents = false; $0.alphaValue = max($0.alphaValue, 0.4) }
     }
