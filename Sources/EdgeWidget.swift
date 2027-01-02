@@ -64,7 +64,7 @@ enum EdgeWidget {
 
     static func frame(expanded: Bool) -> NSRect {
         let vf = screen.visibleFrame
-        let len: CGFloat = expanded ? grip + cell * CGFloat(HotkeyAction.allCases.count) + 6 : 110
+        let len: CGFloat = expanded ? grip + cell * CGFloat(HotkeyAction.atFirst.count) + 6 : 110
         let t = expanded ? thickness.expanded : thickness.collapsed
         func along(_ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
             min(max(lo + position * (hi - lo) - len / 2, lo), hi - len)
@@ -120,7 +120,7 @@ final class EdgeWidgetView: NSView {
             addSubview(v)
             blur = v
         }
-        for (i, a) in HotkeyAction.allCases.enumerated() {
+        for (i, a) in HotkeyAction.atFirst.enumerated() {
             let b = NSButton(image: EdgeGlyph.image(a), target: self, action: #selector(fire(_:)))
             b.setAccessibilityLabel(a.title)
             b.tag = i
@@ -147,7 +147,7 @@ final class EdgeWidgetView: NSView {
         let c = EdgeWidget.cell, g = EdgeWidget.grip, t = EdgeWidget.thickness.expanded
         for (i, b) in buttons.enumerated() {
             b.isHidden = !expanded
-            let a = HotkeyAction.allCases[i]
+            let a = HotkeyAction.atFirst[i]
             let key = HotkeySettings.shared.shortcut(a)?.display
             b.toolTip = key.map { "\(a.title)  \($0)" } ?? a.title
             let off = g + CGFloat(i) * c
@@ -183,7 +183,7 @@ final class EdgeWidgetView: NSView {
     }
 
     @objc private func fire(_ b: NSButton) {
-        let a = HotkeyAction.allCases[b.tag]
+        let a = HotkeyAction.atFirst[b.tag]
         pinned = false
         EdgeWidget.place(expanded: false)
         // Give the bar a moment to collapse so it is never caught mid-animation in the capture.
@@ -277,6 +277,14 @@ enum EdgeGlyph {
                 grin.move(to: NSPoint(x: 12.6, y: 15.6))
                 grin.appendArc(withCenter: NSPoint(x: 18, y: 15.6), radius: 5.4, startAngle: 180, endAngle: 360)
                 grin.close(); grin.fill()
+            case .awake: // a cup, with amber steam
+                outline(NSRect(x: 9.5, y: 9.5, width: 13, height: 10), 3)
+                let ear = NSBezierPath(); ear.lineWidth = 2.4
+                ear.appendArc(withCenter: NSPoint(x: 23, y: 14.8), radius: 3, startAngle: -90, endAngle: 90); ear.stroke()
+                red.setStroke()
+                let steam = NSBezierPath(); steam.lineWidth = 2.2; steam.lineCapStyle = .round
+                for x in [13.5, 18.5] { steam.move(to: NSPoint(x: x, y: 23)); steam.line(to: NSPoint(x: x, y: 26.5)) }
+                steam.stroke()
             case .window:
                 outline(NSRect(x: 9.5, y: 10.5, width: 17, height: 15), 2.5)
                 red.setFill(); chip(NSRect(x: 12.5, y: 20.5, width: 11, height: 3), 1.5)

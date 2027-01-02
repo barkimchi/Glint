@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--grok-button-selftest") { GrokBotSelfTest.run(); return }
         if let i = args.firstIndex(of: "--sooty-selftest") { SootySelfTest.run(pictures: i + 1 < args.count ? URL(fileURLWithPath: args[i + 1]) : nil); return }
         if args.contains("--assistant-selftest") { AssistantSelfTest.run(); return }
+        if args.contains("--awake-selftest") { AwakeSelfTest.run(); return }
         if args.contains("--skydive-trigger-test") { SkydiveTest.run(); return }
         AppController.shared.start()
         if args.contains("--settings") { SettingsWindow.show() }
@@ -93,6 +94,7 @@ final class AppController: NSObject, NSMenuDelegate {
         registerHotkeys()
         EdgeWidget.restore()
         GrokBotButton.restore()
+        NotificationCenter.default.addObserver(forName: Awake.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.showAwake() } }
         if GrokBotSettings.offersText { Task { try? await Task.sleep(for: .seconds(4)); await OCR.warm() } }
         MiddleClick.start()
         TrackpadControls.apply()
@@ -142,6 +144,7 @@ final class AppController: NSObject, NSMenuDelegate {
         case .claude: goToClaude()
         case .keepOnTop: keepWindowOnTop()
         case .emoji: EmojiPicker.open()
+        case .awake: Awake.toggle()
         }
     }
 
@@ -177,6 +180,20 @@ final class AppController: NSObject, NSMenuDelegate {
             let allItem = NSMenuItem(title: "Unlock All", action: #selector(unlockAllTopPins), keyEquivalent: "")
             allItem.target = self
             sub.addItem(allItem)
+            top.submenu = sub
+            menu.addItem(top)
+        }
+        if Awake.isOn {
+            let on = item("Screen Stays On Until \(Awake.time)", .awake, #selector(toggleAwake))
+            on.state = .on
+            menu.addItem(on)
+        } else {
+            let top = NSMenuItem(title: "Keep Screen On", action: nil, keyEquivalent: ""), sub = NSMenu()
+            for s in Awake.choices {
+                let it = item("For " + Awake.length(s), s == Awake.usual ? .awake : nil, #selector(keepAwake(_:)))
+                it.representedObject = s
+                sub.addItem(it)
+            }
             top.submenu = sub
             menu.addItem(top)
         }
@@ -226,7 +243,21 @@ final class AppController: NSObject, NSMenuDelegate {
     private func setIdleIcon() {
         statusItem.button?.title = ""
         statusItem.button?.image = EdgeGlyph.menuBarImage()
+        showAwake()
     }
+
+    /// A cup beside Glint's icon while the screen is kept on, so it isn't forgotten.
+    private func showAwake() {
+        guard recorder == nil, let b = statusItem?.button else { return }
+        guard Awake.isOn, let cup = NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "The screen stays on until \(Awake.time)") else { b.title = ""; b.toolTip = nil; return }
+        let a = NSTextAttachment()
+        a.image = cup
+        b.imagePosition = .imageLeading
+        b.attributedTitle = NSAttributedString(attachment: a)
+        b.toolTip = "The screen stays on until \(Awake.time)"
+    }
+    @objc func toggleAwake() { Awake.toggle() }
+    @objc func keepAwake(_ m: NSMenuItem) { if let s = m.representedObject as? TimeInterval { Awake.usual = s; Awake.start(s) } }
 
     // MARK: Actions
 

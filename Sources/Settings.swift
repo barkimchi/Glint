@@ -25,7 +25,9 @@ enum AppTarget {
 }
 
 enum HotkeyAction: String, CaseIterable, Identifiable, Codable {
-    case area, window, fullscreen, scroll, page, ocr, record, claude, keepOnTop, emoji
+    case area, window, fullscreen, scroll, page, ocr, record, claude, keepOnTop, emoji, awake
+    /// In the edge bar, and in a popup nobody has changed. The others can be added to the popup by hand.
+    static let atFirst = allCases.filter { $0 != .awake }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -39,6 +41,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Codable {
         case .record: return "Record Screen"
         case .claude: return "Go to \(AppTarget.name)"
         case .emoji: return "Emoji Picker"
+        case .awake: return "Keep Screen On"
         }
     }
     var symbol: String {
@@ -53,6 +56,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Codable {
         case .record: return "record.circle"
         case .claude: return "bubble.left"
         case .emoji: return "face.smiling"
+        case .awake: return "cup.and.saucer"
         }
     }
     var defaultShortcut: Shortcut {
@@ -68,6 +72,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Codable {
         case .record: return Shortcut(keyCode: UInt32(kVK_ANSI_6), modifiers: cs, key: "6")
         case .claude: return Shortcut(keyCode: UInt32(kVK_ANSI_9), modifiers: cs, key: "9")
         case .emoji: return Shortcut(keyCode: UInt32(kVK_ANSI_1), modifiers: cs, key: "1")
+        case .awake: return Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: cs, key: "W")
         }
     }
 }
@@ -136,7 +141,10 @@ final class HotkeySettings: ObservableObject {
            let saved = try? JSONDecoder().decode([HotkeyAction: Shortcut?].self, from: data) {
             shortcuts = saved
         }
-        for a in HotkeyAction.allCases where shortcuts[a] == nil { shortcuts[a] = .some(a.defaultShortcut) }
+        // A new action leaves a shortcut alone that someone already gave to another one.
+        for a in HotkeyAction.allCases where shortcuts[a] == nil {
+            shortcuts[a] = .some(shortcuts.values.contains(a.defaultShortcut) ? nil : a.defaultShortcut)
+        }
     }
 
     func shortcut(_ a: HotkeyAction) -> Shortcut? { shortcuts[a] ?? nil }
