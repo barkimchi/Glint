@@ -311,5 +311,17 @@
                  length="2615074"
                  type="application/octet-stream" />
     </item>
+    <item>
+      <title>Glint 0.3.1</title>
+      <link>https://github.com/barkimchi/glint-app/releases/tag/v0.3.1</link>
+      <sparkle:version>22</sparkle:version>
+      <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/barkimchi/glint-app/releases/tag/v0.3.1</sparkle:releaseNotesLink>
+      <pubDate>Sat, 02 Jan 2027 06:32:25 +0000</pubDate>
+      <enclosure url="https://github.com/barkimchi/glint-app/releases/download/v0.3.1/Glint.zip"
+                 sparkle:edSignature="Y+h/oZgf0Is1oAzk9+ACtwC0F4wHF8zIAdgaiI4id2TG9yjxWNRzm533S3LD3uuQjfv9WRiFAY0YlsWZ1QDQAA=="
+                 length="2615094"
+                 type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
